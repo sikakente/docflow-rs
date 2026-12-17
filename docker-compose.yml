@@ -1,0 +1,27 @@
+# Local dependencies. The API runs on the host with `cargo run`.
+# Credentials are read from .env, which `make env` generates with random
+# values. No credentials are written in this file or committed anywhere.
+services:
+  postgres:
+    image: postgres:17
+    env_file: .env
+    environment:
+      POSTGRES_USER: docflow
+      POSTGRES_DB: docflow
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docflow"]
+      interval: 5s
+      retries: 10
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    env_file: .env
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [miniodata:/data]
+
+volumes:
+  pgdata:
+  miniodata:

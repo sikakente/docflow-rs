@@ -1,0 +1,20 @@
+[package]
+name = "docflow-core"
+description = "Domain model for docflow: documents, extracted fields with evidence, and the event log they are derived from."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+chrono.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

@@ -22,6 +22,17 @@ services:
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
 
+  # Creates the bucket. Run by `make up`; the API itself never creates
+  # buckets, because in production they are provisioned with their policies.
+  minio-init:
+    image: minio/mc:latest
+    profiles: [init]
+    env_file: .env
+    depends_on: [minio]
+    entrypoint: >-
+      sh -c 'until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD";
+      do sleep 1; done && mc mb --ignore-existing "local/$$S3_BUCKET"'
+
 volumes:
   pgdata:
   miniodata:

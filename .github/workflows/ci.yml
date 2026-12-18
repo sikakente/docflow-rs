@@ -24,6 +24,52 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
+  # Tests marked #[ignore] need real Postgres and MinIO. They run here.
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: docflow
+          POSTGRES_DB: docflow
+          # A throwaway database reachable only from this runner. Trust auth
+          # means no password literal in the repo for secret scanners to flag.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U docflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://docflow@localhost:5432/docflow
+      S3_ENDPOINT: http://localhost:9000
+      S3_BUCKET: docflow-ci
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: docflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Not a service container: those can't pass a command, and MinIO needs
+      # `server /data`. The password is generated per run and masked in logs.
+      - name: Start MinIO
+        run: |
+          secret=$(openssl rand -hex 24)
+          echo "::add-mask::$secret"
+          echo "AWS_SECRET_ACCESS_KEY=$secret" >> "$GITHUB_ENV"
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$secret" \
+            minio/minio:latest server /data
+          for _ in $(seq 30); do
+            curl -fsS http://localhost:9000/minio/health/live && exit 0
+            sleep 1
+          done
+          docker logs minio
+          exit 1
+      - run: cargo test --locked -- --ignored
+
   secrets:
     runs-on: ubuntu-latest
     steps:

@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test run env up down
+.PHONY: check fmt lint test integration run env up down
 
 check: fmt lint test ## Run everything CI runs
 
@@ -17,8 +17,12 @@ run:
 env: ## Create .env with generated local passwords
 	./scripts/make-env.sh
 
-up:
+up: ## Start Postgres and MinIO, and create the bucket
 	docker compose up -d --wait
+	set -a && . ./.env && set +a && cargo run -q -p docflow-store --example create_bucket
+
+integration: ## Run the Postgres and MinIO tests (needs `make up` and .env)
+	set -a && . ./.env && set +a && cargo test --locked -- --ignored
 
 down:
 	docker compose down

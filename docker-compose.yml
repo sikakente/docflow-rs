@@ -15,8 +15,10 @@ services:
       retries: 10
     volumes: [pgdata:/var/lib/postgresql/data]
 
+  # MinIO no longer publishes images; pgsty/minio is a maintained community
+  # build of the same server. See ADR 0005.
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:latest
     command: server /data --console-address ":9001"
     env_file: .env
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]

@@ -1,13 +1,31 @@
 //! Configuration from environment variables, validated once at startup.
 
+use std::fmt;
 use std::net::SocketAddr;
 
 use anyhow::Context;
+use docflow_core::Confidence;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Uploads above this are rejected unless `DOCFLOW_MAX_UPLOAD_BYTES` says
+/// otherwise. Large enough for a multi-page scanned PDF, small enough that a
+/// request held in memory can't exhaust the pod.
+const DEFAULT_MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
+
+/// Fields at or above this confidence need no human review. Day 5 evals will
+/// set it from data; until then 0.9 is a conservative placeholder.
+const DEFAULT_AUTO_APPROVE: f32 = 0.9;
+
+#[derive(Clone, PartialEq)]
 pub struct Config {
     pub bind_addr: SocketAddr,
     pub log_format: LogFormat,
+    /// Contains a password, so `Debug` redacts it.
+    pub database_url: String,
+    /// Set for MinIO or another S3-compatible store; unset means AWS S3.
+    pub s3_endpoint: Option<String>,
+    pub s3_bucket: String,
+    pub max_upload_bytes: usize,
+    pub auto_approve: Confidence,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +43,9 @@ impl Config {
 
     /// Reads settings through `lookup`, so tests don't touch the process environment.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let lookup = |key: &str| lookup(key).filter(|value| !value.is_empty());
+        let required = |key: &str| lookup(key).with_context(|| format!("{key} must be set"));
+
         let bind_addr = lookup("DOCFLOW_BIND_ADDR")
             .unwrap_or_else(|| "0.0.0.0:8080".to_owned())
             .parse()
@@ -38,10 +59,45 @@ impl Config {
             }
         };
 
+        let max_upload_bytes = match lookup("DOCFLOW_MAX_UPLOAD_BYTES") {
+            None => DEFAULT_MAX_UPLOAD_BYTES,
+            Some(value) => value
+                .parse()
+                .context("DOCFLOW_MAX_UPLOAD_BYTES must be a whole number of bytes")?,
+        };
+
+        let auto_approve = match lookup("DOCFLOW_AUTO_APPROVE_CONFIDENCE") {
+            None => DEFAULT_AUTO_APPROVE,
+            Some(value) => value
+                .parse()
+                .context("DOCFLOW_AUTO_APPROVE_CONFIDENCE must be a number")?,
+        };
+        let auto_approve = Confidence::new(auto_approve)
+            .context("DOCFLOW_AUTO_APPROVE_CONFIDENCE must be within 0.0..=1.0")?;
+
         Ok(Self {
             bind_addr,
             log_format,
+            database_url: required("DATABASE_URL")?,
+            s3_endpoint: lookup("S3_ENDPOINT"),
+            s3_bucket: required("S3_BUCKET")?,
+            max_upload_bytes,
+            auto_approve,
         })
+    }
+}
+
+impl fmt::Debug for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Config")
+            .field("bind_addr", &self.bind_addr)
+            .field("log_format", &self.log_format)
+            .field("database_url", &"<redacted>")
+            .field("s3_endpoint", &self.s3_endpoint)
+            .field("s3_bucket", &self.s3_bucket)
+            .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("auto_approve", &self.auto_approve)
+            .finish()
     }
 }
 
@@ -49,22 +105,60 @@ impl Config {
 mod tests {
     use super::*;
 
+    fn minimal(key: &str) -> Option<String> {
+        match key {
+            "DATABASE_URL" => Some("postgres://docflow:secret@localhost/docflow".into()),
+            "S3_BUCKET" => Some("docflow-documents".into()),
+            _ => None,
+        }
+    }
+
     #[test]
-    fn defaults_apply_when_nothing_is_set() {
-        let config = Config::from_lookup(|_| None).unwrap();
+    fn defaults_apply_when_only_required_values_are_set() {
+        let config = Config::from_lookup(minimal).unwrap();
         assert_eq!(config.bind_addr.port(), 8080);
         assert_eq!(config.log_format, LogFormat::Pretty);
+        assert_eq!(config.s3_endpoint, None);
+        assert_eq!(config.max_upload_bytes, DEFAULT_MAX_UPLOAD_BYTES);
+    }
+
+    #[test]
+    fn storage_settings_are_required() {
+        let missing = Config::from_lookup(|_| None).unwrap_err();
+        assert!(missing.to_string().contains("DATABASE_URL"));
+
+        let empty_bucket = Config::from_lookup(|key| {
+            if key == "S3_BUCKET" {
+                Some(String::new())
+            } else {
+                minimal(key)
+            }
+        });
+        assert!(empty_bucket.unwrap_err().to_string().contains("S3_BUCKET"));
     }
 
     #[test]
     fn invalid_values_fail_fast() {
-        let bad_addr = Config::from_lookup(|key| {
-            (key == "DOCFLOW_BIND_ADDR").then(|| "not-an-address".to_owned())
-        });
-        assert!(bad_addr.is_err());
+        for (key, value) in [
+            ("DOCFLOW_BIND_ADDR", "not-an-address"),
+            ("DOCFLOW_LOG_FORMAT", "xml"),
+            ("DOCFLOW_MAX_UPLOAD_BYTES", "lots"),
+            ("DOCFLOW_AUTO_APPROVE_CONFIDENCE", "1.5"),
+        ] {
+            let result = Config::from_lookup(|k| {
+                if k == key {
+                    Some(value.into())
+                } else {
+                    minimal(k)
+                }
+            });
+            assert!(result.is_err(), "{key}={value} should be rejected");
+        }
+    }
 
-        let bad_format =
-            Config::from_lookup(|key| (key == "DOCFLOW_LOG_FORMAT").then(|| "xml".to_owned()));
-        assert!(bad_format.is_err());
+    #[test]
+    fn debug_output_hides_the_database_password() {
+        let config = Config::from_lookup(minimal).unwrap();
+        assert!(!format!("{config:?}").contains("secret"));
     }
 }

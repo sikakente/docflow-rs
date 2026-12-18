@@ -1,0 +1,311 @@
+//! Handler tests, driven in-process against in-memory stores.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request, StatusCode, header};
+use bytes::Bytes;
+use docflow_core::events::{DocumentEvent, RecordedEvent, Stage};
+use docflow_core::{Confidence, DocumentId};
+use docflow_store::{
+    BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
+    InMemoryEventStore, PutOutcome,
+};
+use serde_json::Value;
+use tower::ServiceExt;
+
+use crate::{AppState, app};
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
+const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN not a real document";
+const BOUNDARY: &str = "docflow-test-boundary";
+
+/// A store whose backend is down, for failure paths.
+struct Down;
+
+#[async_trait]
+impl EventStore for Down {
+    async fn append(
+        &self,
+        _: DocumentId,
+        _: u64,
+        _: &[DocumentEvent],
+    ) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        Err(EventStoreError::Backend("connection refused".into()))
+    }
+    async fn load(&self, _: DocumentId) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        Err(EventStoreError::Backend("connection refused".into()))
+    }
+    async fn ping(&self) -> Result<(), EventStoreError> {
+        Err(EventStoreError::Backend("connection refused".into()))
+    }
+}
+
+#[async_trait]
+impl BlobStore for Down {
+    async fn put(&self, _: ContentHash, _: Bytes, _: &str) -> Result<PutOutcome, BlobStoreError> {
+        Err(BlobStoreError::Backend("connection refused".into()))
+    }
+    async fn ping(&self) -> Result<(), BlobStoreError> {
+        Err(BlobStoreError::Backend("connection refused".into()))
+    }
+}
+
+struct Harness {
+    events: Arc<InMemoryEventStore>,
+    blobs: Arc<InMemoryBlobStore>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        Self {
+            events: Arc::default(),
+            blobs: Arc::default(),
+        }
+    }
+
+    fn app(&self) -> Router {
+        app_with(self.events.clone(), self.blobs.clone(), 1024 * 1024)
+    }
+}
+
+fn app_with(
+    events: Arc<dyn EventStore>,
+    blobs: Arc<dyn BlobStore>,
+    max_upload_bytes: usize,
+) -> Router {
+    app(AppState {
+        events,
+        blobs,
+        max_upload_bytes,
+        auto_approve: Confidence::new(0.9).unwrap(),
+    })
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Value,
+}
+
+async fn send(app: Router, request: Request<Body>) -> Reply {
+    let response = app.oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn get(path: &str) -> Request<Body> {
+    Request::get(path).body(Body::empty()).unwrap()
+}
+
+/// A multipart request with one part named `part_name`.
+fn upload_request(part_name: &str, content_type: Option<&str>, bytes: &[u8]) -> Request<Body> {
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{part_name}\"; filename=\"specimen\"\r\n"
+    )
+    .into_bytes();
+    if let Some(content_type) = content_type {
+        body.extend(format!("Content-Type: {content_type}\r\n").bytes());
+    }
+    body.extend(b"\r\n");
+    body.extend(bytes);
+    body.extend(format!("\r\n--{BOUNDARY}--\r\n").bytes());
+    Request::post("/documents")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn assert_problem(reply: &Reply, status: StatusCode) {
+    assert_eq!(reply.status, status, "{:?}", reply.body);
+    assert_eq!(
+        reply.headers[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+    assert_eq!(reply.body["status"], status.as_u16());
+    assert!(reply.body["detail"].is_string());
+}
+
+#[tokio::test]
+async fn healthz_reports_ok_and_version() {
+    let reply = send(Harness::new().app(), get("/healthz")).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.body["status"], "ok");
+    assert_eq!(reply.body["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[tokio::test]
+async fn readyz_checks_both_stores() {
+    let harness = Harness::new();
+    let ready = send(harness.app(), get("/readyz")).await;
+    assert_eq!(ready.status, StatusCode::OK);
+    assert_eq!(ready.body["status"], "ready");
+
+    let app = app_with(harness.events.clone(), Arc::new(Down), 1024);
+    let degraded = send(app, get("/readyz")).await;
+    assert_eq!(degraded.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(degraded.body["checks"]["postgres"], "ok");
+    assert_eq!(degraded.body["checks"]["object_storage"], "unavailable");
+}
+
+#[tokio::test]
+async fn unknown_routes_return_404() {
+    let reply = send(Harness::new().app(), get("/nope")).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_upload_is_stored_recorded_and_readable() {
+    let harness = Harness::new();
+    let reply = send(
+        harness.app(),
+        upload_request("file", Some("image/png"), PNG),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+    let id = reply.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(reply.headers[header::LOCATION], format!("/documents/{id}"));
+    assert_eq!(reply.body["sha256"], ContentHash::of(PNG).to_hex());
+    assert_eq!(reply.body["deduplicated"], false);
+
+    let (stored, content_type) = harness.blobs.get(ContentHash::of(PNG)).unwrap();
+    assert_eq!(stored, PNG);
+    assert_eq!(content_type, "image/png");
+
+    let doc = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(doc.status, StatusCode::OK);
+    assert_eq!(doc.body["status"], "received");
+    assert_eq!(doc.body["version"], 1);
+    assert_eq!(doc.body["document"]["filename"], "specimen");
+    assert_eq!(doc.body["document"]["size_bytes"], PNG.len());
+}
+
+#[tokio::test]
+async fn identical_uploads_get_new_ids_but_share_storage() {
+    let harness = Harness::new();
+    let first = send(harness.app(), upload_request("file", None, PDF)).await;
+    let second = send(harness.app(), upload_request("file", None, PDF)).await;
+
+    assert_ne!(first.body["id"], second.body["id"]);
+    assert_eq!(first.body["deduplicated"], false);
+    assert_eq!(second.body["deduplicated"], true);
+    assert_eq!(harness.blobs.len(), 1);
+}
+
+#[tokio::test]
+async fn files_outside_the_allow_list_are_rejected() {
+    let harness = Harness::new();
+    let gif = send(
+        harness.app(),
+        upload_request("file", Some("image/gif"), b"GIF89a...."),
+    )
+    .await;
+    assert_problem(&gif, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // A PDF that claims to be a PNG is refused: the claim and the bytes disagree.
+    let mislabelled = send(
+        harness.app(),
+        upload_request("file", Some("image/png"), PDF),
+    )
+    .await;
+    assert_problem(&mislabelled, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(harness.blobs.len(), 0);
+}
+
+#[tokio::test]
+async fn oversized_uploads_are_rejected() {
+    let harness = Harness::new();
+    let limit = 64;
+    // Just over the file limit, and far over the whole-body limit.
+    for size in [limit + 1, 64 * 1024] {
+        let mut bytes = PNG.to_vec();
+        bytes.resize(size, b'x');
+        let app = app_with(harness.events.clone(), harness.blobs.clone(), limit);
+        let reply = send(app, upload_request("file", None, &bytes)).await;
+        assert_problem(&reply, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    assert_eq!(harness.blobs.len(), 0);
+}
+
+#[tokio::test]
+async fn malformed_uploads_are_client_errors() {
+    let harness = Harness::new();
+    let no_file = send(harness.app(), upload_request("attachment", None, PNG)).await;
+    assert_problem(&no_file, StatusCode::BAD_REQUEST);
+
+    let empty = send(harness.app(), upload_request("file", None, b"")).await;
+    assert_problem(&empty, StatusCode::BAD_REQUEST);
+
+    let not_multipart = Request::post("/documents")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let reply = send(harness.app(), not_multipart).await;
+    assert!(reply.status.is_client_error());
+    assert_eq!(
+        reply.headers[header::CONTENT_TYPE],
+        "application/problem+json"
+    );
+}
+
+#[tokio::test]
+async fn storage_outages_are_503_not_success() {
+    let harness = Harness::new();
+    let no_blobs = app_with(harness.events.clone(), Arc::new(Down), 1024);
+    let reply = send(no_blobs, upload_request("file", None, PNG)).await;
+    assert_problem(&reply, StatusCode::SERVICE_UNAVAILABLE);
+
+    let no_events = app_with(Arc::new(Down), harness.blobs.clone(), 1024);
+    let reply = send(no_events, upload_request("file", None, PNG)).await;
+    assert_problem(&reply, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!reply.body["detail"].as_str().unwrap().contains("refused"));
+}
+
+#[tokio::test]
+async fn unknown_and_malformed_ids() {
+    let harness = Harness::new();
+    let unknown = send(
+        harness.app(),
+        get(&format!("/documents/{}", DocumentId::new())),
+    )
+    .await;
+    assert_problem(&unknown, StatusCode::NOT_FOUND);
+
+    let malformed = send(harness.app(), get("/documents/not-a-uuid")).await;
+    assert_problem(&malformed, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn reads_fold_the_whole_stream() {
+    let harness = Harness::new();
+    let reply = send(harness.app(), upload_request("file", None, PNG)).await;
+    let id: DocumentId = reply.body["id"].as_str().unwrap().parse().unwrap();
+    let failure = DocumentEvent::ProcessingFailed {
+        stage: Stage::Classification,
+        reason: "model timed out".into(),
+        retryable: true,
+    };
+    harness.events.append(id, 1, &[failure]).await.unwrap();
+
+    let doc = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(doc.body["status"], "failed");
+    assert_eq!(doc.body["stage"], "classification");
+    assert_eq!(doc.body["retryable"], true);
+    assert_eq!(doc.body["version"], 2);
+}

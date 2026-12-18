@@ -62,7 +62,8 @@ async fn appended_events_load_back_in_order() {
 #[ignore = "needs Postgres (DATABASE_URL)"]
 async fn unknown_streams_load_empty() {
     let store = store().await;
-    assert!(store.load(DocumentId::new()).await.unwrap().is_empty());
+    let events = store.load(DocumentId::new()).await.unwrap();
+    assert_eq!(events.len(), 0);
 }
 
 #[tokio::test]

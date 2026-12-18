@@ -225,7 +225,7 @@ async fn files_outside_the_allow_list_are_rejected() {
     )
     .await;
     assert_problem(&mislabelled, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert!(harness.blobs.is_empty());
+    assert_eq!(harness.blobs.len(), 0);
 }
 
 #[tokio::test]
@@ -240,7 +240,7 @@ async fn oversized_uploads_are_rejected() {
         let reply = send(app, upload_request("file", None, &bytes)).await;
         assert_problem(&reply, StatusCode::PAYLOAD_TOO_LARGE);
     }
-    assert!(harness.blobs.is_empty());
+    assert_eq!(harness.blobs.len(), 0);
 }
 
 #[tokio::test]

@@ -59,9 +59,13 @@ jobs:
           secret=$(openssl rand -hex 24)
           echo "::add-mask::$secret"
           echo "AWS_SECRET_ACCESS_KEY=$secret" >> "$GITHUB_ENV"
+          for image in quay.io/minio/minio:latest pgsty/minio:latest rustfs/rustfs:latest; do
+            docker pull -q "$image" && echo "PULLED $image" || echo "UNAVAILABLE $image"
+          done
+          image=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 -E 'minio' || true)
           docker run -d --name minio -p 9000:9000 \
             -e MINIO_ROOT_USER="$AWS_ACCESS_KEY_ID" -e MINIO_ROOT_PASSWORD="$secret" \
-            minio/minio:latest server /data
+            "$image" server /data
           for _ in $(seq 30); do
             curl -fsS http://localhost:9000/minio/health/live && exit 0
             sleep 1

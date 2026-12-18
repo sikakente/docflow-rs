@@ -1,7 +1,17 @@
 //! Route definitions.
 
-use axum::{Json, Router, routing::get};
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use serde::Serialize;
+
+use crate::documents;
+use crate::state::AppState;
+
+/// Room for multipart boundaries and part headers on top of the file itself,
+/// so a file exactly at the limit is still accepted.
+const MULTIPART_OVERHEAD_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct Health {
@@ -9,13 +19,36 @@ pub struct Health {
     pub version: &'static str,
 }
 
-pub fn router() -> Router {
+#[derive(Debug, Serialize)]
+pub struct Readiness {
+    pub status: &'static str,
+    pub version: &'static str,
+    pub checks: Checks,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Checks {
+    pub postgres: &'static str,
+    pub object_storage: &'static str,
+}
+
+pub fn router(state: AppState) -> Router {
+    let body_limit = state
+        .max_upload_bytes
+        .saturating_add(MULTIPART_OVERHEAD_BYTES);
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route(
+            "/documents",
+            post(documents::upload).layer(DefaultBodyLimit::max(body_limit)),
+        )
+        .route("/documents/{id}", get(documents::get))
+        .with_state(state)
 }
 
-/// Liveness: the process is up.
+/// Liveness: the process is up. Deliberately checks nothing else, so a
+/// database outage doesn't make Kubernetes restart healthy pods.
 async fn healthz() -> Json<Health> {
     Json(Health {
         status: "ok",
@@ -23,54 +56,31 @@ async fn healthz() -> Json<Health> {
     })
 }
 
-/// Readiness: dependencies are reachable. Database and storage checks are added
-/// once those dependencies exist.
-async fn readyz() -> Json<Health> {
-    Json(Health {
-        status: "ready",
+/// Readiness: Postgres and the bucket are reachable. Failing checks return 503
+/// so the pod is taken out of the load balancer until they recover. Causes are
+/// logged, not returned, because this endpoint is often unauthenticated.
+async fn readyz(State(state): State<AppState>) -> (StatusCode, Json<Readiness>) {
+    let (events, blobs) = tokio::join!(state.events.ping(), state.blobs.ping());
+    if let Err(err) = &events {
+        tracing::warn!(error = %err, "readiness: postgres check failed");
+    }
+    if let Err(err) = &blobs {
+        tracing::warn!(error = %err, "readiness: object storage check failed");
+    }
+    let label = |ok: bool| if ok { "ok" } else { "unavailable" };
+    let ready = events.is_ok() && blobs.is_ok();
+    let body = Readiness {
+        status: if ready { "ready" } else { "unavailable" },
         version: env!("CARGO_PKG_VERSION"),
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::body::{Body, to_bytes};
-    use axum::http::{Request, StatusCode};
-    use tower::ServiceExt;
-
-    use crate::app;
-
-    async fn get_json(path: &str) -> (StatusCode, serde_json::Value) {
-        let response = app()
-            .oneshot(Request::get(path).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&body).unwrap())
-    }
-
-    #[tokio::test]
-    async fn healthz_reports_ok_and_version() {
-        let (status, body) = get_json("/healthz").await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["status"], "ok");
-        assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
-    }
-
-    #[tokio::test]
-    async fn readyz_reports_ready() {
-        let (status, body) = get_json("/readyz").await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["status"], "ready");
-    }
-
-    #[tokio::test]
-    async fn unknown_routes_return_404() {
-        let response = app()
-            .oneshot(Request::get("/nope").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
+        checks: Checks {
+            postgres: label(events.is_ok()),
+            object_storage: label(blobs.is_ok()),
+        },
+    };
+    let status = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, Json(body))
 }

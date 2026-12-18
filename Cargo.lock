@@ -944,8 +944,12 @@ name = "docflow-api"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
+ "bytes",
+ "chrono",
  "docflow-core",
+ "docflow-store",
  "serde",
  "serde_json",
  "tokio",
@@ -2974,7 +2978,6 @@ dependencies = [
  "bytes",
  "http 1.6.0",
  "http-body 1.1.0",
- "http-body-util",
  "pin-project-lite",
  "tower-layer",
  "tower-service",

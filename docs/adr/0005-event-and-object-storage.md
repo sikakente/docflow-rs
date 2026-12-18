@@ -22,6 +22,8 @@
 
 **Objects.** Uploaded bytes are stored at `sha256/<hex>` in one bucket. A put first checks whether the key exists, so identical files are stored once. Two concurrent first uploads may both write the same bytes, which is harmless. MinIO is reached through `S3_ENDPOINT` with path-style addressing. The API never creates buckets; locally `make up` does.
 
+MinIO stopped publishing container images in 2025 (`minio/minio` no longer pulls from Docker Hub). The local stack and CI use `pgsty/minio`, a maintained community build of the same server. The code only speaks the S3 API, so switching to another S3-compatible server (RustFS, SeaweedFS, AWS itself) changes configuration, not code.
+
 **Ingest order.** The object is written before `Uploaded` is appended, so an event never points at a missing object. If the append fails, the object is left without an event, which costs nothing because the next upload of the same bytes reuses it. Each upload gets a new document id even when the bytes are a duplicate; reusing earlier extraction results for identical bytes is a later optimisation.
 
 **Failures before a stream exists.** `ProcessingFailed` needs a stream that starts with `Uploaded`. If object storage or the event store fails during upload, there is no stream to record it in, so the client gets a `503` problem response and the cause is logged. Once `Uploaded` is recorded, every later failure is an event.

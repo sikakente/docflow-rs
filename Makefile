@@ -19,7 +19,7 @@ env: ## Create .env with generated local passwords
 
 up: ## Start Postgres and MinIO, and create the bucket
 	docker compose up -d --wait
-	docker compose run --rm minio-init
+	set -a && . ./.env && set +a && cargo run -q -p docflow-store --example create_bucket
 
 integration: ## Run the Postgres and MinIO tests (needs `make up` and .env)
 	set -a && . ./.env && set +a && cargo test --locked -- --ignored

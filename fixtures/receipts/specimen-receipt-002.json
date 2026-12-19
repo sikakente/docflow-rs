@@ -1,0 +1,294 @@
+{
+  "specimen": true,
+  "image": "specimen-receipt-002.png",
+  "kind": "receipt",
+  "fields": [
+    {
+      "name": "merchant",
+      "value": {
+        "type": "text",
+        "value": "VOLTA GROCERS"
+      },
+      "raw_text": "VOLTA GROCERS",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.3229,
+          "y": 0.1531,
+          "width": 0.3542,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "date",
+      "value": {
+        "type": "date",
+        "value": "2026-11-03"
+      },
+      "raw_text": "2026-11-03",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "currency",
+      "value": {
+        "type": "text",
+        "value": "EUR"
+      },
+      "raw_text": "EUR",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0642,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4406,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].description",
+      "value": {
+        "type": "text",
+        "value": "Tomatoes 1kg"
+      },
+      "raw_text": "Tomatoes 1kg",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4406,
+          "width": 0.2517,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 249,
+          "currency": "EUR"
+        }
+      },
+      "raw_text": "2.49",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.4406,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4875,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].description",
+      "value": {
+        "type": "text",
+        "value": "Olive oil 500ml"
+      },
+      "raw_text": "Olive oil 500ml",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4875,
+          "width": 0.3142,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 699,
+          "currency": "EUR"
+        }
+      },
+      "raw_text": "6.99",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.4875,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.5344,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].description",
+      "value": {
+        "type": "text",
+        "value": "Rye bread"
+      },
+      "raw_text": "Rye bread",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.5344,
+          "width": 0.1875,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 215,
+          "currency": "EUR"
+        }
+      },
+      "raw_text": "2.15",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.5344,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[3].quantity",
+      "value": {
+        "type": "number",
+        "value": 6.0
+      },
+      "raw_text": "6",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.5813,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[3].description",
+      "value": {
+        "type": "text",
+        "value": "Sparkling water"
+      },
+      "raw_text": "Sparkling water",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.5813,
+          "width": 0.3142,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[3].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 354,
+          "currency": "EUR"
+        }
+      },
+      "raw_text": "3.54",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.5813,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 1517,
+          "currency": "EUR"
+        }
+      },
+      "raw_text": "EUR 15.17",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.6997,
+          "y": 0.6719,
+          "width": 0.2448,
+          "height": 0.0297
+        }
+      ]
+    }
+  ]
+}

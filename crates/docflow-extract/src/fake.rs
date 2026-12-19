@@ -69,12 +69,23 @@ impl Extractor for FakeExtractor {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // Same rule as the real client: a hint without a schema is refused.
         schema::for_hint(hint)?;
-        let failed = self
-            .failures_left
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
-                left.checked_sub(1)
-            })
-            .is_ok();
+        // A compare-and-swap loop rather than `fetch_update`, which newer
+        // toolchains deprecate in favour of a method our MSRV lacks.
+        let mut left = self.failures_left.load(Ordering::SeqCst);
+        let failed = loop {
+            if left == 0 {
+                break false;
+            }
+            match self.failures_left.compare_exchange(
+                left,
+                left - 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => break true,
+                Err(current) => left = current,
+            }
+        };
         if failed {
             return Err(ExtractError::MalformedOutput {
                 reason: "scripted failure".into(),

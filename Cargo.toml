@@ -13,7 +13,6 @@ authors = ["Kenneth Mensah"]
 [workspace.dependencies]
 docflow-core = { path = "crates/docflow-core" }
 docflow-store = { path = "crates/docflow-store" }
-docflow-extract = { path = "crates/docflow-extract" }
 
 anyhow = "1"
 async-trait = "0.1"

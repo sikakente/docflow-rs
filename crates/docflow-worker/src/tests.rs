@@ -311,7 +311,7 @@ async fn an_unsupported_file_fails_at_once_without_calling_the_model() {
         vec![(Stage::Extraction, false)]
     );
     assert_eq!(harness.extractor.calls(), 0);
-    assert!(harness.journal.sleeps().is_empty());
+    assert_eq!(harness.journal.sleeps(), Vec::<Duration>::new());
 }
 
 #[tokio::test]

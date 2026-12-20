@@ -41,6 +41,16 @@ async fn identical_uploads_are_stored_once() {
     assert_eq!(object.content_type(), Some("application/pdf"));
     let stored = object.body.collect().await.unwrap().into_bytes();
     assert_eq!(stored, bytes);
+    assert_eq!(store.get(hash).await.unwrap(), Some(bytes));
+}
+
+#[tokio::test]
+#[ignore = "needs S3 or MinIO (S3_ENDPOINT, S3_BUCKET)"]
+async fn get_returns_none_for_a_missing_object() {
+    let store = store(&bucket()).await;
+    store.create_bucket_if_missing().await.unwrap();
+    let hash = ContentHash::of(format!("never stored {}", uuid::Uuid::now_v7()).as_bytes());
+    assert_eq!(store.get(hash).await.unwrap(), None);
 }
 
 #[tokio::test]

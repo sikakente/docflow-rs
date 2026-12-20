@@ -20,6 +20,21 @@ impl ContentHash {
         Self(Sha256::digest(bytes).into())
     }
 
+    /// Parses the hex form stored on `Document::sha256`. `None` for anything
+    /// that isn't exactly 64 hex digits.
+    #[must_use]
+    pub fn from_hex(hex: &str) -> Option<Self> {
+        if hex.len() != 64 || !hex.is_ascii() {
+            return None;
+        }
+        let mut bytes = [0_u8; 32];
+        for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
+            let pair = std::str::from_utf8(pair).ok()?;
+            *byte = u8::from_str_radix(pair, 16).ok()?;
+        }
+        Some(Self(bytes))
+    }
+
     /// Lowercase hex, as stored on `Document::sha256`.
     #[must_use]
     pub fn to_hex(&self) -> String {
@@ -70,6 +85,11 @@ pub trait BlobStore: Send + Sync {
         content_type: &str,
     ) -> Result<PutOutcome, BlobStoreError>;
 
+    /// Reads the bytes stored under `hash`. `None` when there is no such
+    /// object, which callers treat as data damage: an `Uploaded` event is only
+    /// appended after its bytes are stored.
+    async fn get(&self, hash: ContentHash) -> Result<Option<Bytes>, BlobStoreError>;
+
     /// Checks the bucket is reachable, for readiness probes.
     async fn ping(&self) -> Result<(), BlobStoreError>;
 }
@@ -87,5 +107,14 @@ mod tests {
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
         assert_eq!(hash.object_key(), format!("sha256/{hash}"));
+    }
+
+    #[test]
+    fn hex_round_trips_and_rejects_anything_else() {
+        let hash = ContentHash::of(b"SPECIMEN");
+        assert_eq!(ContentHash::from_hex(&hash.to_hex()), Some(hash));
+        assert_eq!(ContentHash::from_hex("abc"), None);
+        assert_eq!(ContentHash::from_hex(&"zz".repeat(32)), None);
+        assert_eq!(ContentHash::from_hex(&"é".repeat(32)), None);
     }
 }

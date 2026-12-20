@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::error::DisplayErrorContext;
+use aws_sdk_s3::operation::get_object::GetObjectError;
 use aws_sdk_s3::operation::head_object::HeadObjectError;
 use aws_sdk_s3::primitives::ByteStream;
 use bytes::Bytes;
@@ -104,6 +105,29 @@ impl BlobStore for S3BlobStore {
             .await
             .map_err(backend)?;
         Ok(PutOutcome::Created)
+    }
+
+    async fn get(&self, hash: ContentHash) -> Result<Option<Bytes>, BlobStoreError> {
+        let response = match self
+            .client
+            .get_object()
+            .bucket(&self.bucket)
+            .key(hash.object_key())
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(err)
+                if err
+                    .as_service_error()
+                    .is_some_and(GetObjectError::is_no_such_key) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(backend(err)),
+        };
+        let body = response.body.collect().await.map_err(backend)?;
+        Ok(Some(body.into_bytes()))
     }
 
     async fn ping(&self) -> Result<(), BlobStoreError> {

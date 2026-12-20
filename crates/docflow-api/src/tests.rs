@@ -48,6 +48,9 @@ impl BlobStore for Down {
     async fn put(&self, _: ContentHash, _: Bytes, _: &str) -> Result<PutOutcome, BlobStoreError> {
         Err(BlobStoreError::Backend("connection refused".into()))
     }
+    async fn get(&self, _: ContentHash) -> Result<Option<Bytes>, BlobStoreError> {
+        Err(BlobStoreError::Backend("connection refused".into()))
+    }
     async fn ping(&self) -> Result<(), BlobStoreError> {
         Err(BlobStoreError::Backend("connection refused".into()))
     }

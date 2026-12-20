@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use docflow_core::{Confidence, DocumentEvent, DocumentKind, ExtractedField, MediaType};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ExtractError;
 
@@ -43,7 +43,11 @@ impl PageImage {
 }
 
 /// What the model found on a page, validated and typed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+///
+/// Deserialisable so the workflow can journal it: on a replay the recorded
+/// extraction is reused instead of asking the model again, which could give a
+/// different answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Extraction {
     pub kind: DocumentKind,
     /// The model's confidence in `kind`.
@@ -55,11 +59,12 @@ pub struct Extraction {
 }
 
 impl Extraction {
-    /// The events that record this extraction: `Classified`, one
-    /// `FieldExtracted` per field, then `ExtractionCompleted`.
+    /// The events that record this extraction: `Classified`, then one
+    /// `FieldExtracted` per field. `ExtractionCompleted` is not included: the
+    /// workflow appends it after reconciliation has flagged any fields.
     #[must_use]
     pub fn into_events(self) -> Vec<DocumentEvent> {
-        let mut events = Vec::with_capacity(self.fields.len() + 2);
+        let mut events = Vec::with_capacity(self.fields.len() + 1);
         events.push(DocumentEvent::Classified {
             kind: self.kind,
             confidence: self.confidence,
@@ -73,7 +78,6 @@ impl Extraction {
                     model: self.model.clone(),
                 }),
         );
-        events.push(DocumentEvent::ExtractionCompleted);
         events
     }
 }
@@ -108,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn an_extraction_is_recorded_as_classified_fields_completed() {
+    fn an_extraction_is_recorded_as_classified_then_fields() {
         let extraction = Extraction {
             kind: DocumentKind::Unknown,
             confidence: Confidence::new(0.4).unwrap(),
@@ -116,7 +120,6 @@ mod tests {
             model: "m".into(),
         };
         let events = extraction.into_events();
-        assert!(matches!(events[0], DocumentEvent::Classified { .. }));
-        assert_eq!(events[1], DocumentEvent::ExtractionCompleted);
+        assert!(matches!(events[..], [DocumentEvent::Classified { .. }]));
     }
 }

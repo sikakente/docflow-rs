@@ -1,4 +1,4 @@
-# Local dependencies. The API runs on the host with `cargo run`.
+# Local dependencies. The API and worker run on the host with `cargo run`.
 # Credentials are read from .env, which `make env` generates with random
 # values. No credentials are written in this file or committed anywhere.
 services:
@@ -23,6 +23,15 @@ services:
     env_file: .env
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
+
+  # Durable execution for the worker (ADR 0003). Restate's ingress listens
+  # on 8080 like the API, so it is published on 8081; the admin API on 9070.
+  # The worker runs on the host, reached as host.docker.internal
+  # (`make register`).
+  restate:
+    image: docker.restate.dev/restatedev/restate:1.8
+    ports: ["127.0.0.1:8081:8080", "127.0.0.1:9070:9070"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
 
 volumes:
   pgdata:

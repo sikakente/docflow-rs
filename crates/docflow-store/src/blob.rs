@@ -24,13 +24,13 @@ impl ContentHash {
     /// that isn't exactly 64 hex digits.
     #[must_use]
     pub fn from_hex(hex: &str) -> Option<Self> {
-        if hex.len() != 64 || !hex.is_ascii() {
+        // Checked up front: `from_str_radix` alone would accept a `+` sign.
+        if hex.len() != 64 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
             return None;
         }
         let mut bytes = [0_u8; 32];
-        for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks_exact(2)) {
-            let pair = std::str::from_utf8(pair).ok()?;
-            *byte = u8::from_str_radix(pair, 16).ok()?;
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
         }
         Some(Self(bytes))
     }
@@ -116,5 +116,6 @@ mod tests {
         assert_eq!(ContentHash::from_hex("abc"), None);
         assert_eq!(ContentHash::from_hex(&"zz".repeat(32)), None);
         assert_eq!(ContentHash::from_hex(&"é".repeat(32)), None);
+        assert_eq!(ContentHash::from_hex(&"+f".repeat(32)), None);
     }
 }

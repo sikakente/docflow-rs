@@ -1,7 +1,7 @@
 # 0003. Durable workflow engine for processing
 
-- Status: proposed (implemented on Day 4)
-- Date: 2026-12-17
+- Status: accepted
+- Date: 2026-12-17 (accepted 2026-12-20, implemented in `docflow-worker`)
 
 ## Context
 
@@ -17,7 +17,26 @@ Alternatives considered:
 - **SQS and Lambda:** what this project is trying to improve on.
 - **Postgres job queue (e.g. a `jobs` table with `SKIP LOCKED`):** simple, but retries, timers and step journaling would be hand-built.
 
+## How it is built
+
+- `docflow-worker` is a Restate **service** (`DocumentProcessor`) with one handler, `process_document`, built on `restate-sdk` 0.14. It runs as its own process on port 9080 and is registered with Restate's admin API (`make register`).
+- The API appends `Uploaded`, then calls `DocumentProcessor/process_document/send` on Restate's ingress with the document id as the **idempotency key**, so a repeated start attaches to the existing invocation. If the call fails, the API appends `ProcessingFailed` (stage `ingest`) and answers 503 rather than 202.
+- Steps, each a `ctx.run`: `load` (fold the stream), `extract` (read the stored page and call the `Extractor`), `record extraction` (`Classified`, `FieldExtracted`…), `reconcile` (pure rules from `docflow-core`, with the clock read inside the step), `complete` (`FieldFlagged`…, `ExtractionCompleted`).
+- Page bytes are fetched inside `extract`, so only the extraction is journaled, never megabytes of image.
+- The workflow is written against a small `Journal` trait. Restate's `Context` implements it in production; unit tests use a plain implementation, so the same code runs without a server. An integration test runs it against a real Restate server.
+
+### Two kinds of failure
+
+| Failure | Examples | Handling |
+|---|---|---|
+| Model or input | timeout, HTTP 5xx or 429, malformed or schema-violating output, unsupported file | A journaled value, not an error. The workflow appends `ProcessingFailed`, sleeps durably (`ctx.sleep`, doubling from `DOCFLOW_RETRY_BACKOFF_SECS`) and tries again, up to `DOCFLOW_MAX_ATTEMPTS`. Non-retryable errors, and the last attempt, append `ProcessingFailed` with `retryable: false` and end the invocation with a terminal error. |
+| Infrastructure | event store or object storage unreachable | A plain error from the step. Restate retries the step with its own backoff, indefinitely. Nothing is appended, because the store may be what is down. |
+
+Retrying model failures in workflow code, rather than with a `ctx.run` retry policy, keeps every failed attempt in the document's log and keeps the expected sequence number exact for the next append.
+
 ## Consequences
 
-- One extra service to run (a single binary, in `docker-compose.yml` from Day 4).
-- Steps must be idempotent. Event appends use expected sequence numbers, so a replayed step cannot double-write.
+- One extra service to run (a single binary, in `docker-compose.yml` and in the CI integration job).
+- Steps must be idempotent. Every append states the sequence it expects. If a step appended and then crashed before its result was journaled, the replayed append conflicts; `append_once` reloads the stream and treats identical events at that position as its own earlier write. Different events there mean a competing writer, which is a terminal error.
+- A document's invocation is deduplicated by Restate only for its idempotency retention window. Re-running the workflow for an already completed document is harmless anyway: `load` sees `ExtractionCompleted` and returns without doing anything.
+- A document left stuck (terminal failure, or a start that never reached Restate) has no way to be re-driven yet. That endpoint is on the roadmap.

@@ -3,7 +3,7 @@
 //! One vision-language model call per page returns the document kind and its
 //! fields, as JSON constrained by a schema (ADR 0004). The pieces:
 //!
-//! - [`Extractor`]: the trait the workflow (Day 4) depends on. Given a page
+//! - [`Extractor`]: the trait the workflow in `docflow-worker` depends on. Given a page
 //!   image and an optional kind hint, it returns an [`Extraction`] or a typed
 //!   [`ExtractError`] that says whether a retry could help.
 //! - [`schema`]: the per-kind output types. The JSON schema sent to the model

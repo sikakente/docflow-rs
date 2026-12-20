@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use docflow_api::AppState;
 use docflow_api::config::{Config, LogFormat};
+use docflow_api::processing::RestateIngress;
 use docflow_store::{PgEventStore, S3BlobStore};
 use tracing_subscriber::EnvFilter;
 
@@ -26,6 +27,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         events: Arc::new(events),
         blobs: Arc::new(blobs),
+        processing: Arc::new(RestateIngress::new(&config.restate_ingress_url)?),
         max_upload_bytes: config.max_upload_bytes,
         auto_approve: config.auto_approve,
     };

@@ -26,6 +26,8 @@ pub struct Config {
     pub s3_bucket: String,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
+    /// Restate's ingress, where processing is started.
+    pub restate_ingress_url: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +85,10 @@ impl Config {
             s3_bucket: required("S3_BUCKET")?,
             max_upload_bytes,
             auto_approve,
+            // Restate listens on 8080, the API's own default, so the local
+            // stack maps it to 8081 on the host.
+            restate_ingress_url: lookup("RESTATE_INGRESS_URL")
+                .unwrap_or_else(|| "http://localhost:8081".to_owned()),
         })
     }
 }
@@ -97,6 +103,7 @@ impl fmt::Debug for Config {
             .field("s3_bucket", &self.s3_bucket)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("auto_approve", &self.auto_approve)
+            .field("restate_ingress_url", &self.restate_ingress_url)
             .finish()
     }
 }

@@ -1,6 +1,6 @@
-.PHONY: check fmt lint test integration run worker register env up down
+.PHONY: check fmt lint test eval eval-baseline eval-model corrections integration run worker register env up down
 
-check: fmt lint test ## Run everything CI runs
+check: fmt lint test eval ## Run everything CI runs
 
 fmt:
 	cargo fmt --all -- --check
@@ -10,6 +10,19 @@ lint:
 
 test:
 	cargo test --locked
+
+eval: ## Score the recorded answers and fail below the committed baseline
+	cargo run -q --locked -p docflow-eval -- run --baseline fixtures/eval-baseline.json
+
+eval-baseline: ## Accept the current score as the baseline (commit the result)
+	cargo run -q --locked -p docflow-eval -- run --write-baseline fixtures/eval-baseline.json
+
+EVAL_ARGS ?=
+eval-model: ## Score the model at VLM_BASE_URL and put the results in the README
+	cargo run -q --locked -p docflow-eval -- run --extractor vlm --update-readme README.md $(EVAL_ARGS)
+
+corrections: ## Export reviewer corrections as labelled pages in data/corrections
+	set -a && . ./.env && set +a && cargo run -q --locked -p docflow-eval -- export-corrections
 
 run: ## Run the API on :8080
 	set -a && . ./.env && set +a && cargo run -p docflow-api

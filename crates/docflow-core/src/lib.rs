@@ -9,10 +9,12 @@ pub mod document;
 pub mod events;
 pub mod extraction;
 pub mod ids;
+pub mod media;
 pub mod state;
 
 pub use document::{Document, DocumentKind};
 pub use events::DocumentEvent;
 pub use extraction::{BoundingBox, Confidence, ExtractedField, FieldValue};
 pub use ids::{DocumentId, JobId};
+pub use media::MediaType;
 pub use state::{DocumentState, DocumentStatus};

@@ -39,6 +39,7 @@ More detail in [docs/architecture.md](docs/architecture.md). Design decisions ar
 | Crate | Purpose |
 |---|---|
 | [`docflow-core`](crates/docflow-core) | Domain model: documents, extracted fields with evidence, the event log and state derived from it. No I/O. |
+| [`docflow-store`](crates/docflow-store) | Postgres event store and SHA-256 content-addressed object storage (S3 / MinIO), behind traits with in-memory fakes. |
 | [`docflow-api`](crates/docflow-api) | HTTP API (axum). |
 
 ## Run it locally
@@ -47,12 +48,23 @@ Requires Rust (stable) and Docker.
 
 ```sh
 make env     # .env with generated local passwords
-make up      # Postgres and MinIO
-make run     # API on http://localhost:8080
-curl localhost:8080/healthz
+make up      # Postgres and MinIO, creates the bucket
+make run     # API on http://localhost:8080, runs migrations on startup
+curl localhost:8080/readyz
 ```
 
-`make check` runs the same formatting, lint and test steps as CI.
+Upload a PNG, JPEG or PDF and read its state back:
+
+```sh
+curl -F file=@receipt.png localhost:8080/documents
+# 202 {"id":"…","sha256":"…","deduplicated":false}
+curl localhost:8080/documents/<id>
+# {"id":"…","status":"received","version":1,"fields":{},…}
+```
+
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json`.
+
+`make check` runs the same formatting, lint and test steps as CI. `make integration` runs the tests that need Postgres and MinIO (CI runs them in a separate job).
 
 ## Data
 

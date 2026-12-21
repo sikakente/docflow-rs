@@ -27,7 +27,7 @@ The `docflow-extract` crate holds the `Extractor` trait, the vLLM client and the
 ## Consequences
 
 - Fewer moving parts and one prompt per document kind.
-- Model-reported confidence is not well calibrated. The eval harness (Day 5) measures accuracy per field and sets auto-approve thresholds from data.
-- Bounding boxes from VLMs can be approximate. They are evidence for reviewers, not exact coordinates. Some models (Qwen2.5-VL among them) are trained to give absolute pixel coordinates; if a model ignores the instruction to use fractions, its boxes fail validation and the page is retried, then reviewed. Day 5 evals will show whether a per-model conversion is needed.
+- Model-reported confidence is not well calibrated. `docflow-eval` measures accuracy per field and shows which auto-approve threshold the data supports ([ADR 0006](0006-evals.md)).
+- Bounding boxes from VLMs can be approximate. They are evidence for reviewers, not exact coordinates. Some models (Qwen2.5-VL among them) are trained to give absolute pixel coordinates; if a model ignores the instruction to use fractions, its boxes fail validation and the page is retried, then reviewed. An eval against a real model will show whether a per-model conversion is needed.
 - Requests use temperature 0, so retrying malformed output may reproduce it. The workflow must cap attempts (Day 4).
 - A page with many line items needs many output tokens. Output cut off at `max_tokens` is rejected rather than partially accepted.

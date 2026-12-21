@@ -1,0 +1,240 @@
+{
+  "specimen": true,
+  "image": "specimen-receipt-001.png",
+  "kind": "receipt",
+  "fields": [
+    {
+      "name": "merchant",
+      "value": {
+        "type": "text",
+        "value": "LANTERN STREET BAKERY"
+      },
+      "raw_text": "LANTERN STREET BAKERY",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2153,
+          "y": 0.1531,
+          "width": 0.5712,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "date",
+      "value": {
+        "type": "date",
+        "value": "2026-12-19"
+      },
+      "raw_text": "19/12/2026",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    {
+      "name": "currency",
+      "value": {
+        "type": "text",
+        "value": "GBP"
+      },
+      "raw_text": "GBP",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4406,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].description",
+      "value": {
+        "type": "text",
+        "value": "Sourdough loaf"
+      },
+      "raw_text": "Sourdough loaf",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4406,
+          "width": 0.2934,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 420,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "4.20",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.4406,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].quantity",
+      "value": {
+        "type": "number",
+        "value": 2.0
+      },
+      "raw_text": "2",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4875,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].description",
+      "value": {
+        "type": "text",
+        "value": "Cinnamon bun"
+      },
+      "raw_text": "Cinnamon bun",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4875,
+          "width": 0.2517,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 500,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "5.00",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.4875,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.5344,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].description",
+      "value": {
+        "type": "text",
+        "value": "Flat white"
+      },
+      "raw_text": "Flat white",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.5344,
+          "width": 0.2083,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 310,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "3.10",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.5344,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 1230,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "£ 12.30",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.7535,
+          "y": 0.625,
+          "width": 0.191,
+          "height": 0.0297
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ use docflow_store::{
     BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
     InMemoryEventStore, PutOutcome,
 };
+use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -513,4 +514,36 @@ async fn fields_cannot_be_reviewed_before_extraction_finishes() {
     let body = serde_json::json!({"reviewer": "k", "decision": "confirmed"});
     let reply = send(harness.app(), review(id, "merchant", &body)).await;
     assert_problem(&reply, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_request_is_traced_by_route_and_joins_the_callers_trace() {
+    let capture = Capture::start();
+    let harness = Harness::new();
+    let id = harness.extracted().await;
+    let mut request = get(&format!("/documents/{id}"));
+    request.headers_mut().insert(
+        "traceparent",
+        "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+            .parse()
+            .unwrap(),
+    );
+
+    send(harness.app(), request).await;
+
+    let span = capture.span("GET /documents/{id}");
+    assert_eq!(attribute(&span, "document.id"), Some(id.to_string()));
+    assert_eq!(integer(&span, "http.response.status_code"), Some(200));
+    assert_eq!(span.parent_span_id.to_string(), "b7ad6b7169203331");
+}
+
+#[tokio::test]
+async fn an_outage_is_traced_as_an_error() {
+    let capture = Capture::start();
+    let app = app_with(Arc::new(Down), Arc::new(Down), 1024);
+
+    send(app, get(&format!("/documents/{}", DocumentId::new()))).await;
+
+    let span = capture.span("GET /documents/{id}");
+    assert_eq!(attribute(&span, "error.type").as_deref(), Some("503"));
 }

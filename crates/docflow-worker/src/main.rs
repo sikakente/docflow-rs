@@ -3,16 +3,14 @@ use std::sync::Arc;
 use anyhow::Context;
 use docflow_extract::{VlmConfig, VlmExtractor};
 use docflow_store::{PgEventStore, S3BlobStore};
+use docflow_telemetry::LogFormat;
 use docflow_worker::config::WorkerConfig;
 use docflow_worker::{DocumentProcessor, Processor};
 use restate_sdk::prelude::{Endpoint, HttpServer};
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    let _telemetry = docflow_telemetry::init("docflow-worker", LogFormat::Pretty, "info")?;
     let config = WorkerConfig::from_env()?;
     let vlm = VlmConfig::from_env()?;
     tracing::debug!(?config, ?vlm, "configuration loaded");

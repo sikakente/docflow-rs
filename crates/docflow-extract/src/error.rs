@@ -4,6 +4,7 @@
 //! says which it is. Bad model output is an error like any other: it becomes a
 //! `ProcessingFailed` event, never a panic or a half-filled result.
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use docflow_core::DocumentKind;
@@ -73,6 +74,21 @@ impl ExtractError {
             | Self::Unavailable(_)
             | Self::MalformedOutput { .. }
             | Self::SchemaViolation { .. } => true,
+        }
+    }
+
+    /// A short name for the failure, for the `error.type` span attribute. The
+    /// status code for HTTP errors, as the semantic conventions ask.
+    #[must_use]
+    pub fn error_type(&self) -> Cow<'static, str> {
+        match self {
+            Self::UnsupportedKind(_) => "unsupported_kind".into(),
+            Self::UnsupportedImage(_) => "unsupported_image".into(),
+            Self::Timeout(_) => "timeout".into(),
+            Self::Unavailable(_) => "unavailable".into(),
+            Self::Http { status, .. } => status.to_string().into(),
+            Self::MalformedOutput { .. } => "malformed_output".into(),
+            Self::SchemaViolation { .. } => "schema_violation".into(),
         }
     }
 

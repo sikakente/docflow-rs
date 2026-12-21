@@ -21,6 +21,7 @@ use docflow_core::{
 };
 use docflow_extract::{Extraction, FakeExtractor};
 use docflow_store::{EventStore, InMemoryBlobStore, InMemoryEventStore};
+use docflow_telemetry::testing::Capture;
 use docflow_worker::{DocumentProcessor, Processor, RetryPolicy};
 use restate_sdk::prelude::{Endpoint, HttpServer};
 use serde_json::{Value, json};
@@ -154,6 +155,7 @@ async fn settled(app: &Router, id: DocumentId) -> Value {
 #[tokio::test]
 #[ignore = "needs a Restate server (RESTATE_INGRESS_URL, RESTATE_ADMIN_URL)"]
 async fn upload_process_and_review_through_restate() {
+    let capture = Capture::start();
     let events = Arc::new(InMemoryEventStore::default());
     let blobs = Arc::new(InMemoryBlobStore::default());
     start_worker(events.clone(), blobs.clone()).await;
@@ -195,4 +197,18 @@ async fn upload_process_and_review_through_restate() {
     assert_eq!(doc["status"], "failed", "{doc}");
     assert_eq!(doc["stage"], "extraction");
     assert_eq!(doc["retryable"], false);
+
+    // One trace per document, unbroken across Restate: request → start →
+    // worker → step. The first document's spans finished long ago.
+    let request = capture.span("POST /documents");
+    let start = capture.span("start processing");
+    let run = capture.span("process_document");
+    let step = capture.span("extract");
+    assert_eq!(start.parent_span_id, request.span_context.span_id());
+    assert_eq!(run.parent_span_id, start.span_context.span_id());
+    assert_eq!(step.parent_span_id, run.span_context.span_id());
+    assert_eq!(
+        step.span_context.trace_id(),
+        request.span_context.trace_id()
+    );
 }

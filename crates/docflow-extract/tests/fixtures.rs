@@ -1,6 +1,6 @@
 //! The SPECIMEN receipts in `fixtures/receipts` and their labels.
 //!
-//! Day 5 evals score extractors against these labels, so they must stay valid
+//! `docflow-eval` scores extractors against these labels, so they must stay valid
 //! and use the same field names the extractor produces.
 
 use std::fs;

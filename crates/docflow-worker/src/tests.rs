@@ -13,12 +13,14 @@ use docflow_core::{
 };
 use docflow_extract::{Extraction, FakeExtractor};
 use docflow_store::{BlobStore, ContentHash, EventStore, InMemoryBlobStore, InMemoryEventStore};
+use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tracing::{Instrument, Span};
 
 use crate::append::append_once;
-use crate::journal::{Journal, StepError};
-use crate::process::{Processor, RetryPolicy, Summary, process};
+use crate::journal::{Journal, StepError, traced};
+use crate::process::{self, Processor, RetryPolicy, Summary, process};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN receipt";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN";
@@ -62,8 +64,9 @@ impl Journal for LocalJournal {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(name);
+        let parent = Span::current();
         async move {
-            let value = step().await?;
+            let value = traced(&parent, name, step()).await?;
             // Round-trip through JSON, as the real journal does, so a value
             // that can't be replayed fails here.
             let json = serde_json::to_vec(&value).expect("journaled values serialise");
@@ -131,7 +134,9 @@ impl Harness {
                 max_backoff: Duration::from_mins(1),
             },
         };
-        process(&self.journal, Arc::new(processor), id).await
+        process(&self.journal, Arc::new(processor), id)
+            .instrument(process::span(id))
+            .await
     }
 
     async fn log(&self, id: DocumentId) -> Vec<DocumentEvent> {
@@ -368,4 +373,34 @@ fn backoff_doubles_up_to_the_cap() {
     };
     let waits: Vec<u64> = (1..=5).map(|n| policy.backoff(n).as_secs()).collect();
     assert_eq!(waits, [5, 10, 20, 30, 30]);
+}
+
+#[tokio::test]
+async fn a_run_is_traced_with_its_steps_and_latency() {
+    let capture = Capture::start();
+    let harness = Harness::new(FakeExtractor::new(receipt(1230)).failing(1));
+    let id = harness.upload(PNG).await;
+
+    harness.run(id).await.unwrap();
+
+    let run = capture.span("process_document");
+    assert_eq!(attribute(&run, "document.id"), Some(id.to_string()));
+    assert_eq!(integer(&run, "docflow.attempts"), Some(2));
+    assert!(integer(&run, "docflow.document.latency_ms").is_some_and(|ms| ms >= 0));
+    for step in ["load", "extract", "record failure", "reconcile", "complete"] {
+        let step = capture.span(step);
+        assert_eq!(step.parent_span_id, run.span_context.span_id());
+    }
+}
+
+#[tokio::test]
+async fn giving_up_is_traced_as_an_error() {
+    let capture = Capture::start();
+    let harness = Harness::new(FakeExtractor::new(receipt(1230)).failing(3));
+    let id = harness.upload(PNG).await;
+
+    harness.run(id).await.unwrap_err();
+
+    let run = capture.span("process_document");
+    assert_eq!(attribute(&run, "error.type").as_deref(), Some("gave_up"));
 }

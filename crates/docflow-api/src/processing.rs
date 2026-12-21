@@ -45,12 +45,17 @@ impl RestateIngress {
 
 #[async_trait]
 impl Processing for RestateIngress {
+    #[tracing::instrument(name = "start processing", skip_all, fields(otel.kind = "producer"))]
     async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+        let mut request = self.http.post(&self.endpoint);
+        // Restate keeps these with the invocation and hands them to the
+        // worker, whose spans then join this trace.
+        for (name, value) in docflow_telemetry::trace_headers() {
+            request = request.header(name, value);
+        }
         // The document id doubles as the idempotency key: a retried start
         // attaches to the invocation already running instead of adding one.
-        let response = self
-            .http
-            .post(&self.endpoint)
+        let response = request
             .header("idempotency-key", document_id.to_string())
             .json(&document_id.to_string())
             .send()

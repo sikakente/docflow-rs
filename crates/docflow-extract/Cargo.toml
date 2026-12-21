@@ -14,6 +14,7 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 docflow-core.workspace = true
+docflow-telemetry.workspace = true
 reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -22,6 +23,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+docflow-telemetry = { workspace = true, features = ["testing"] }
 tokio.workspace = true
 wiremock.workspace = true
 

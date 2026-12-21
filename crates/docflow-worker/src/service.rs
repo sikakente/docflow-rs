@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use docflow_core::DocumentId;
+use docflow_telemetry::continue_trace;
 use restate_sdk::prelude::{Context, HandlerError, Json, TerminalError, service};
+use tracing::Instrument;
 
 use crate::journal::StepError;
-use crate::process::{Processor, Summary, process};
+use crate::process::{self, Processor, Summary, process};
 
 /// Restate's name for the service. The API starts invocations at
 /// `{ingress}/DocumentProcessor/process_document/send`.
@@ -41,7 +43,13 @@ impl DocumentProcessor {
         let id: DocumentId = document_id
             .parse()
             .map_err(|_| TerminalError::new(format!("`{document_id}` is not a document id")))?;
-        match process(&ctx, self.processor.clone(), id).await {
+        let span = process::span(id);
+        // The API's span, from the headers Restate kept with the invocation.
+        continue_trace(&span, |name| ctx.headers().get(name).map(String::as_str));
+        let result = process(&ctx, self.processor.clone(), id)
+            .instrument(span)
+            .await;
+        match result {
             Ok(summary) => Ok(Json(summary)),
             Err(StepError::Terminal(reason)) => Err(TerminalError::new(reason).into()),
             Err(StepError::Transient(reason)) => Err(HandlerError::from(reason)),

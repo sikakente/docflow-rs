@@ -12,13 +12,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::reconcile::reconcile;
 use docflow_core::{DocumentId, DocumentKind, DocumentState, ReconcileConfig, Reconciliation};
 use docflow_extract::{ExtractError, Extraction, Extractor, PageImage};
 use docflow_store::{BlobStore, ContentHash, EventStore};
+use docflow_telemetry::record_error;
 use serde::{Deserialize, Serialize};
+use tracing::Span;
+use tracing::field::Empty;
 
 use crate::append::{append_once, store_error};
 use crate::journal::{Journal, StepError};
@@ -83,6 +86,10 @@ struct Loaded {
     sha256: String,
     version: u64,
     extraction_completed: bool,
+    /// Only for the latency on the trace. Optional so that invocations
+    /// journaled before it existed still replay.
+    #[serde(default)]
+    uploaded_at: Option<DateTime<Utc>>,
 }
 
 /// A failed attempt, as recorded on `ProcessingFailed`.
@@ -119,6 +126,37 @@ enum Attempt {
     Failed { failure: Failure },
 }
 
+/// The span for one run of the workflow. If Restate suspends an invocation
+/// (say, during a long backoff) or retries it, each run has its own span in
+/// the same trace.
+pub(crate) fn span(document_id: DocumentId) -> Span {
+    tracing::info_span!(
+        "process_document",
+        otel.kind = "consumer",
+        otel.status_code = Empty,
+        "error.type" = Empty,
+        document.id = %document_id,
+        docflow.document.kind = Empty,
+        docflow.document.latency_ms = Empty,
+        docflow.attempts = Empty,
+        docflow.fields.pending = Empty,
+    )
+}
+
+/// Records how a run settled. The latency is from upload to now: what a user
+/// waits, including queueing and backoff, not just model time.
+///
+/// Called once per run, because the tracing bridge exports a field recorded
+/// twice as two attributes instead of replacing the first.
+fn record_settled(loaded: &Loaded, attempts: u32) {
+    let span = Span::current();
+    span.record("docflow.attempts", i64::from(attempts));
+    if let Some(uploaded_at) = loaded.uploaded_at {
+        let latency = (Utc::now() - uploaded_at).num_milliseconds();
+        span.record("docflow.document.latency_ms", latency);
+    }
+}
+
 /// Processes one uploaded document.
 ///
 /// Returns an error after recording a terminal `ProcessingFailed`, so the
@@ -147,7 +185,10 @@ pub async fn process(
 
         let failure = match outcome {
             Attempt::Extracted { extraction } => {
-                return complete(journal, &processor, document_id, sequence, extraction).await;
+                let summary =
+                    complete(journal, &processor, document_id, sequence, extraction).await?;
+                record_settled(&loaded, attempt);
+                return Ok(summary);
             }
             Attempt::Failed { failure } => failure,
         };
@@ -173,6 +214,8 @@ pub async fn process(
             .await?;
         tracing::warn!(%document_id, attempt, gave_up, %reason, "processing attempt failed");
         if gave_up {
+            record_error(&Span::current(), "gave_up");
+            record_settled(&loaded, attempt);
             return Err(StepError::Terminal(reason));
         }
         journal.sleep(processor.retry.backoff(attempt)).await?;
@@ -217,6 +260,10 @@ async fn complete(
         })
         .await?;
     tracing::info!(%document_id, ?kind, pending = reconciliation.pending.len(), "document processed");
+    let span = Span::current();
+    span.record("docflow.document.kind", format!("{kind:?}").to_lowercase());
+    let pending = i64::try_from(reconciliation.pending.len()).unwrap_or(i64::MAX);
+    span.record("docflow.fields.pending", pending);
     Ok(Summary::Processed {
         kind,
         pending: reconciliation.pending,
@@ -240,6 +287,7 @@ async fn load(processor: &Processor, document_id: DocumentId) -> Result<Loaded, 
         sha256: state.document.sha256,
         version: state.version,
         extraction_completed: state.extraction_completed,
+        uploaded_at: Some(state.document.uploaded_at),
     })
 }
 

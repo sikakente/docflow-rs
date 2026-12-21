@@ -55,6 +55,39 @@ A field needs review when its confidence is below `DOCFLOW_AUTO_APPROVE_CONFIDEN
 
 Reviews are only accepted once extraction has completed. An optional `expected_version` refuses the review if the document changed since the reviewer loaded it. When no field is pending, the status is `ready`.
 
+## Evals
+
+```mermaid
+flowchart LR
+    labels[Labelled pages<br/>SPECIMEN, CORD] --> eval[docflow-eval]
+    review[FieldReviewed<br/>corrections] -->|export-corrections| labels
+    replay[Recorded answers<br/>CI] --> eval
+    vlm[Live model<br/>vLLM] --> eval
+    eval --> report[Report: scores,<br/>calibration, threshold]
+    eval --> gate{Below<br/>baseline?}
+    gate -->|yes| fail[CI fails]
+```
+
+`docflow-eval` scores any `Extractor` field by field. CI replays recorded answers and fails if exact match drops. A live model is scored by hand with `make eval-model`. Reviewer corrections come back as new labels. See the [evals guide](evals.md) and [ADR 0006](adr/0006-evals.md).
+
+## Tracing
+
+With `OTEL_EXPORTER_OTLP_ENDPOINT` set, each document is one trace across both processes:
+
+```
+POST /documents                       docflow-api
+└─ start processing                   docflow-api, sends traceparent through Restate
+   └─ process_document                docflow-worker: attempts, latency from upload
+      ├─ load
+      ├─ extract
+      │  └─ chat <model>              gen_ai.* attributes: model, input and output tokens
+      ├─ record extraction
+      ├─ reconcile
+      └─ complete
+```
+
+Spans carry ids, counts and error types, never document content. See [ADR 0007](adr/0007-tracing.md).
+
 ## Components
 
 | Component | Choice | Why |
@@ -64,4 +97,5 @@ Reviews are only accepted once extraction has completed. An optional `expected_v
 | Event log | Postgres | One append-only `events` table with a unique `(document_id, sequence)` for optimistic concurrency. See [ADR 0005](adr/0005-event-and-object-storage.md) |
 | Workflow | Restate (`docflow-worker`) | Durable execution with a Rust SDK: journaled steps, durable timers for backoff, idempotent invocations. See [ADR 0003](adr/0003-durable-workflow-engine.md) |
 | Model serving | vLLM on Kubernetes | OpenAI-compatible API with guided JSON decoding. See [ADR 0004](adr/0004-single-pass-vlm-extraction.md) |
-| Telemetry | OpenTelemetry | Traces across API, workflow and model calls, with GenAI attributes for tokens and latency |
+| Evals | `docflow-eval` | Field-level scores against labelled pages, with a baseline gate in CI. See [ADR 0006](adr/0006-evals.md) |
+| Telemetry | OpenTelemetry (`docflow-telemetry`) | One trace per document across the API, workflow and model calls, with GenAI attributes for tokens. Off by default. See [ADR 0007](adr/0007-tracing.md) |

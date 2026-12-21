@@ -4,7 +4,7 @@
 Every image is invented: fictional merchants, made-up items, a SPECIMEN
 watermark. The script writes each PNG next to a JSON label with the fields an
 extractor should return, including where each value sits on the page, so the
-fixtures double as eval data (Day 5).
+fixtures double as eval data (docs/evals.md).
 
 Run from the repo root: python3 scripts/make-specimens.py (needs Pillow and
 the DejaVu Sans Mono font). Output is deterministic for a given Pillow/font.

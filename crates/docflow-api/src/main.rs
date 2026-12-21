@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use docflow_api::AppState;
-use docflow_api::config::{Config, LogFormat};
+use docflow_api::config::Config;
 use docflow_api::processing::RestateIngress;
 use docflow_store::{PgEventStore, S3BlobStore};
-use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
-    init_tracing(config.log_format);
+    let _telemetry =
+        docflow_telemetry::init("docflow-api", config.log_format, "info,tower_http=debug")?;
     tracing::debug!(?config, "configuration loaded");
 
     let events = PgEventStore::connect(&config.database_url)
@@ -41,16 +41,6 @@ async fn main() -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")
-}
-
-fn init_tracing(format: LogFormat) {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,tower_http=debug"));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    match format {
-        LogFormat::Json => builder.json().init(),
-        LogFormat::Pretty => builder.init(),
-    }
 }
 
 /// Waits for Ctrl+C or SIGTERM so in-flight requests finish before exit, which

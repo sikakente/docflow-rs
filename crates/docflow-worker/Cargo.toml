@@ -14,16 +14,17 @@ chrono.workspace = true
 docflow-core.workspace = true
 docflow-extract.workspace = true
 docflow-store.workspace = true
+docflow-telemetry.workspace = true
 restate-sdk.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
 bytes.workspace = true
+docflow-telemetry = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 
 [lints]

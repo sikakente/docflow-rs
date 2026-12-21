@@ -57,6 +57,19 @@ impl PgEventStore {
         &self.pool
     }
 
+    /// Every document a person has reviewed, oldest first. Scans the log, so
+    /// it is for offline jobs such as exporting corrections, not requests.
+    pub async fn reviewed_documents(&self) -> Result<Vec<DocumentId>, EventStoreError> {
+        let ids: Vec<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT document_id FROM events \
+             WHERE event_type = 'field_reviewed' ORDER BY document_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(backend)?;
+        Ok(ids.into_iter().map(DocumentId::from_uuid).collect())
+    }
+
     async fn current_sequence(
         executor: impl sqlx::PgExecutor<'_>,
         document_id: DocumentId,

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/docflow-core", "crates/docflow-store", "crates/docflow-extract", "crates/docflow-worker", "crates/docflow-api"]
+members = ["crates/docflow-core", "crates/docflow-telemetry", "crates/docflow-store", "crates/docflow-extract", "crates/docflow-worker", "crates/docflow-eval", "crates/docflow-api"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ authors = ["Kenneth Mensah"]
 docflow-core = { path = "crates/docflow-core" }
 docflow-store = { path = "crates/docflow-store" }
 docflow-extract = { path = "crates/docflow-extract" }
+docflow-telemetry = { path = "crates/docflow-telemetry" }
 docflow-worker = { path = "crates/docflow-worker" }
 
 anyhow = "1"
@@ -24,6 +25,10 @@ axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace", "internal-logs"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2"] }
 restate-sdk = "0.14"
 schemars = { version = "1", features = ["chrono04", "uuid1"] }
@@ -31,11 +36,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "migrate", "macros", "json", "uuid", "chrono"] }
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "net"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["trace"] }
 tracing = "0.1"
+tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 wiremock = "0.6"

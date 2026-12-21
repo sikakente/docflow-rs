@@ -81,6 +81,7 @@ pub async fn upload(
         .map_err(|err| Problem::unavailable("object storage", &err))?;
 
     let id = DocumentId::new();
+    tracing::Span::current().record("document.id", tracing::field::display(id));
     let uploaded = DocumentEvent::Uploaded {
         document: Document {
             id,
@@ -138,9 +139,13 @@ impl DocumentView {
     }
 }
 
+/// Parses the id in the path, and puts it on the request's span.
 pub(crate) fn parse_id(id: &str) -> Result<DocumentId, Problem> {
-    id.parse()
-        .map_err(|_| Problem::bad_request(format!("`{id}` is not a valid document id")))
+    let id = id
+        .parse()
+        .map_err(|_| Problem::bad_request(format!("`{id}` is not a valid document id")))?;
+    tracing::Span::current().record("document.id", tracing::field::display(id));
+    Ok(id)
 }
 
 /// Loads and folds a document's stream. 404 for an unknown id.

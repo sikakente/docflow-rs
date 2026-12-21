@@ -9,8 +9,11 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use docflow_core::{DocumentKind, MediaType};
+use docflow_telemetry::record_error;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tracing::field::Empty;
+use tracing::{Instrument, Span};
 
 use crate::config::{ConfigError, VlmConfig};
 use crate::error::ExtractError;
@@ -91,6 +94,17 @@ struct ChatCompletion {
     #[serde(default)]
     model: String,
     choices: Vec<Choice>,
+    usage: Option<Usage>,
+}
+
+/// Signed because the tracing bridge exports unsigned integers as strings,
+/// which a dashboard can't add up.
+#[derive(Debug, Deserialize)]
+struct Usage {
+    #[serde(default)]
+    prompt_tokens: i64,
+    #[serde(default)]
+    completion_tokens: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -106,8 +120,44 @@ struct Message {
 
 #[async_trait]
 impl Extractor for VlmExtractor {
-    #[tracing::instrument(skip_all, fields(model = %self.config.model, hint = ?hint))]
     async fn extract(
+        &self,
+        page: &PageImage,
+        hint: Option<DocumentKind>,
+    ) -> Result<Extraction, ExtractError> {
+        let span = self.span();
+        let result = self.call(page, hint).instrument(span.clone()).await;
+        if let Err(error) = &result {
+            record_error(&span, &error.error_type());
+        }
+        result
+    }
+}
+
+impl VlmExtractor {
+    /// One span per model call, named and labelled by OpenTelemetry's GenAI
+    /// semantic conventions so LLM dashboards understand it. The page and the
+    /// answer are left out: they are document content.
+    fn span(&self) -> Span {
+        tracing::info_span!(
+            "chat",
+            otel.name = format!("chat {}", self.config.model),
+            otel.kind = "client",
+            otel.status_code = Empty,
+            "error.type" = Empty,
+            gen_ai.operation.name = "chat",
+            // The server this client is written for. Any OpenAI-compatible
+            // one can stand in, and the client can't tell.
+            gen_ai.provider.name = "vllm",
+            gen_ai.request.model = %self.config.model,
+            gen_ai.request.max_tokens = i64::from(self.config.max_tokens),
+            gen_ai.response.model = Empty,
+            gen_ai.usage.input_tokens = Empty,
+            gen_ai.usage.output_tokens = Empty,
+        )
+    }
+
+    async fn call(
         &self,
         page: &PageImage,
         hint: Option<DocumentKind>,
@@ -134,6 +184,14 @@ impl Extractor for VlmExtractor {
         };
         let completion: ChatCompletion = serde_json::from_str(&body)
             .map_err(|error| malformed(format!("not a chat completion: {error}")))?;
+        // Recorded before the answer is checked: a rejected answer costs the
+        // same tokens as a good one.
+        let span = Span::current();
+        span.record("gen_ai.response.model", &completion.model);
+        if let Some(usage) = &completion.usage {
+            span.record("gen_ai.usage.input_tokens", usage.prompt_tokens);
+            span.record("gen_ai.usage.output_tokens", usage.completion_tokens);
+        }
         let choice = completion
             .choices
             .into_iter()

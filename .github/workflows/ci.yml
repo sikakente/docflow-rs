@@ -24,6 +24,25 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
+  # Replays recorded model answers, so it is deterministic and needs no GPU.
+  # Fails if exact match drops below fixtures/eval-baseline.json.
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: make eval
+      - name: Publish the report
+        if: always()
+        run: test ! -f target/eval/report.md || cat target/eval/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: target/eval
+          if-no-files-found: ignore
+
   # Tests marked #[ignore] need real Postgres, MinIO and Restate. They run here.
   integration:
     runs-on: ubuntu-latest

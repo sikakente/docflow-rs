@@ -4,6 +4,7 @@
 //! event log says exactly which value was wrong.
 
 use chrono::NaiveDate;
+use docflow_core::currency::minor_digits;
 use docflow_core::{BoundingBox, Confidence, ExtractedField, FieldValue};
 
 use crate::schema::{Decimal, IsoDate, ModelBox, Read};
@@ -67,17 +68,6 @@ pub fn money(value: &Decimal, currency: Option<&str>, path: &str) -> Result<Fiel
         amount_minor,
         currency: currency.to_owned(),
     })
-}
-
-/// Digits after the decimal point for an ISO 4217 currency. Most use two;
-/// these are the exceptions in the ISO list.
-fn minor_digits(currency: &str) -> u32 {
-    match currency {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
-        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
-        _ => 2,
-    }
 }
 
 /// Converts a decimal string to integer minor units without going through

@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use docflow_core::{DocumentKind, FieldValue};
 use docflow_extract::{ExtractError, Extractor, PageImage, VlmConfig, VlmExtractor};
+use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -190,4 +191,42 @@ async fn an_unreachable_server_is_unavailable() {
 
     assert!(matches!(error, ExtractError::Unavailable(_)), "{error:?}");
     assert!(error.is_retryable());
+}
+
+#[tokio::test]
+async fn a_model_call_is_traced_with_its_tokens_but_not_its_content() {
+    let capture = Capture::start();
+    let server = serve(completion(MODEL_OUTPUT, "stop")).await;
+
+    extractor(&server).extract(&page(), None).await.unwrap();
+
+    let span = capture.span("chat specimen-vlm");
+    let get = |key| attribute(&span, key);
+    assert_eq!(get("gen_ai.operation.name").as_deref(), Some("chat"));
+    assert_eq!(get("gen_ai.request.model").as_deref(), Some("specimen-vlm"));
+    assert_eq!(
+        get("gen_ai.response.model").as_deref(),
+        Some("specimen-vlm-2026-12")
+    );
+    assert_eq!(integer(&span, "gen_ai.usage.input_tokens"), Some(900));
+    assert_eq!(integer(&span, "gen_ai.usage.output_tokens"), Some(700));
+    assert_eq!(get("error.type"), None);
+    let everything = format!("{span:?}");
+    assert!(!everything.contains("LANTERN"), "{everything}");
+}
+
+#[tokio::test]
+async fn a_rejected_answer_is_traced_as_an_error_with_its_tokens() {
+    let capture = Capture::start();
+    let server = serve(completion("LANTERN, not JSON", "stop")).await;
+
+    extractor(&server).extract(&page(), None).await.unwrap_err();
+
+    let span = capture.span("chat specimen-vlm");
+    let get = |key| attribute(&span, key);
+    assert_eq!(get("error.type").as_deref(), Some("malformed_output"));
+    assert_eq!(integer(&span, "gen_ai.usage.output_tokens"), Some(700));
+    // The rejected output is logged for debugging, but never exported.
+    let everything = format!("{span:?}");
+    assert!(!everything.contains("LANTERN"), "{everything}");
 }

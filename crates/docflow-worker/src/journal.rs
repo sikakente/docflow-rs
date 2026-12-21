@@ -10,12 +10,15 @@
 use std::future::Future;
 use std::time::Duration;
 
+use docflow_telemetry::record_error;
 use restate_sdk::prelude::{
     Context, ContextSideEffects, ContextTimers, HandlerError, Json, RunFuture, TerminalError,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
+use tracing::field::Empty;
+use tracing::{Instrument, Span};
 
 /// Why a step produced no value.
 ///
@@ -32,6 +35,16 @@ pub enum StepError {
     /// Retrying cannot help. Ends the invocation as failed.
     #[error("{0}")]
     Terminal(String),
+}
+
+impl StepError {
+    /// For the `error.type` span attribute.
+    pub(crate) const fn error_type(&self) -> &'static str {
+        match self {
+            Self::Transient(_) => "transient",
+            Self::Terminal(_) => "terminal",
+        }
+    }
 }
 
 /// Runs side effects at most once per invocation, as far as callers can tell.
@@ -56,6 +69,26 @@ pub trait Journal: Send + Sync {
     fn sleep(&self, duration: Duration) -> impl Future<Output = Result<(), StepError>> + Send;
 }
 
+/// Runs one step in a span named after it.
+pub(crate) async fn traced<T>(
+    parent: &Span,
+    name: &'static str,
+    step: impl Future<Output = Result<T, StepError>>,
+) -> Result<T, StepError> {
+    let span = tracing::info_span!(
+        parent: parent,
+        "step",
+        otel.name = name,
+        otel.status_code = Empty,
+        "error.type" = Empty,
+    );
+    let result = step.instrument(span.clone()).await;
+    if let Err(error) = &result {
+        record_error(&span, error.error_type());
+    }
+    result
+}
+
 impl Journal for Context<'_> {
     fn step<T, F, Fut>(
         &self,
@@ -67,9 +100,13 @@ impl Journal for Context<'_> {
         F: FnOnce() -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, StepError>> + Send + 'static,
     {
+        // Restate polls the closure outside this call, so the parent is noted
+        // now. The span itself starts in the closure: a replayed step does no
+        // work and should not show up as if it had.
+        let parent = Span::current();
         let run = self
             .run(move || async move {
-                match step().await {
+                match traced(&parent, name, step()).await {
                     Ok(value) => Ok(Json(value)),
                     // A plain error makes Restate retry the step. No retry
                     // policy is set, so it uses the server's, which keeps

@@ -24,7 +24,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
-  # Tests marked #[ignore] need real Postgres and MinIO. They run here.
+  # Tests marked #[ignore] need real Postgres, MinIO and Restate. They run here.
   integration:
     runs-on: ubuntu-latest
     services:
@@ -48,6 +48,8 @@ jobs:
       S3_BUCKET: docflow-ci
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: docflow
+      RESTATE_INGRESS_URL: http://localhost:8080
+      RESTATE_ADMIN_URL: http://localhost:9070
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -69,6 +71,17 @@ jobs:
             sleep 1
           done
           docker logs minio
+          exit 1
+      # Host networking, so Restate can call the worker that the workflow
+      # test serves on localhost.
+      - name: Start Restate
+        run: |
+          docker run -d --name restate --network host docker.restate.dev/restatedev/restate:1.8
+          for _ in $(seq 30); do
+            curl -fsS http://localhost:9070/health && exit 0
+            sleep 1
+          done
+          docker logs restate
           exit 1
       - run: cargo test --locked -- --ignored
 

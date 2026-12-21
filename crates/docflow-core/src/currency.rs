@@ -31,6 +31,18 @@ pub fn is_iso_4217(code: &str) -> bool {
     CODES.binary_search(&code).is_ok()
 }
 
+/// Digits after the decimal point for an ISO 4217 currency. Most use two;
+/// these are the exceptions in the ISO list.
+#[must_use]
+pub fn minor_digits(currency: &str) -> u32 {
+    match currency {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        _ => 2,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

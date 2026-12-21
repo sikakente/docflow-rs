@@ -33,6 +33,14 @@ services:
     ports: ["127.0.0.1:8081:8080", "127.0.0.1:9070:9070"]
     extra_hosts: ["host.docker.internal:host-gateway"]
 
+  # Traces, only with `docker compose --profile observability up -d` (or
+  # `make traces`). UI on 16686, OTLP over HTTP on 4318. In memory: traces are
+  # gone when it stops.
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
+    profiles: [observability]
+    ports: ["127.0.0.1:16686:16686", "127.0.0.1:4318:4318"]
+
 volumes:
   pgdata:
   miniodata:

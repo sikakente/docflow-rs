@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test eval eval-baseline eval-model corrections integration run worker register env up down
+.PHONY: check fmt lint test eval eval-baseline eval-model corrections integration run worker register env up traces down
 
 check: fmt lint test eval ## Run everything CI runs
 
@@ -45,5 +45,10 @@ up: ## Start Postgres, MinIO and Restate, and create the bucket
 integration: ## Run the Postgres, MinIO and Restate tests (needs `make up` and .env)
 	set -a && . ./.env && set +a && WORKER_HOST=host.docker.internal cargo test --locked -- --ignored
 
+traces: ## Start Jaeger; then set OTEL_EXPORTER_OTLP_ENDPOINT in .env
+	docker compose --profile observability up -d jaeger
+	@echo "Set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 in .env and restart the API and worker."
+	@echo "Traces: http://localhost:16686"
+
 down:
-	docker compose down
+	docker compose --profile observability down

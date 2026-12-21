@@ -167,11 +167,20 @@ async fn export(args: &ExportArgs) -> anyhow::Result<()> {
         .context("failed to connect to Postgres (DATABASE_URL)")?;
     let blobs = S3BlobStore::from_env(args.s3_endpoint.as_deref(), &args.s3_bucket).await;
     let ids = events.reviewed_documents().await?;
-    let written = corrections::export(&events, &blobs, &ids, &args.out).await?;
+    let exported = corrections::export(&events, &blobs, &ids, &args.out).await?;
     println!(
-        "{written} of {} reviewed documents had corrections; written to {}",
+        "{} of {} reviewed documents had corrections; written to {}",
+        exported.written,
         ids.len(),
         args.out.display()
+    );
+    for (id, error) in &exported.failed {
+        eprintln!("document {id}: {error:#}");
+    }
+    ensure!(
+        exported.failed.is_empty(),
+        "{} documents could not be exported",
+        exported.failed.len()
     );
     Ok(())
 }

@@ -62,41 +62,61 @@ pub fn label(state: &DocumentState, image: String) -> Option<Label> {
     })
 }
 
+/// What an export did.
+#[derive(Debug, Default)]
+pub struct Exported {
+    pub written: usize,
+    /// Documents that could not be exported, and why.
+    pub failed: Vec<(DocumentId, anyhow::Error)>,
+}
+
 /// Writes a label and its page image to `dir` for each corrected document in
-/// `ids`. Returns how many were written.
+/// `ids`. A document that can't be read is reported and doesn't stop the rest.
 pub async fn export(
     events: &dyn EventStore,
     blobs: &dyn BlobStore,
     ids: &[DocumentId],
     dir: &Path,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Exported> {
     fs::create_dir_all(dir).with_context(|| format!("can't create {}", dir.display()))?;
-    let mut written = 0;
+    let mut exported = Exported::default();
     for id in ids {
-        let stream = events.load(*id).await?;
-        let state = DocumentState::from_events(stream.iter().map(|recorded| &recorded.event))
-            .with_context(|| format!("document {id}"))?;
-        let hash = ContentHash::from_hex(&state.document.sha256)
-            .with_context(|| format!("document {id} has a bad hash"))?;
-        let bytes = blobs
-            .get(hash)
-            .await?
-            .with_context(|| format!("the stored file of document {id} is missing"))?;
-        let page = PageImage::new(bytes).with_context(|| format!("document {id}"))?;
-        let extension = match page.media_type() {
-            MediaType::Jpeg => "jpg",
-            MediaType::Png | MediaType::Pdf => "png",
-        };
-        let image = format!("{id}.{extension}");
-        let Some(label) = label(&state, image.clone()) else {
-            continue;
-        };
-        fs::write(dir.join(image), page.bytes())?;
-        let json = serde_json::to_string_pretty(&label)?;
-        fs::write(dir.join(format!("{id}.json")), json + "\n")?;
-        written += 1;
+        match export_one(events, blobs, *id, dir).await {
+            Ok(true) => exported.written += 1,
+            Ok(false) => {}
+            Err(error) => exported.failed.push((*id, error)),
+        }
     }
-    Ok(written)
+    Ok(exported)
+}
+
+/// Returns whether the document had corrections to write.
+async fn export_one(
+    events: &dyn EventStore,
+    blobs: &dyn BlobStore,
+    id: DocumentId,
+    dir: &Path,
+) -> anyhow::Result<bool> {
+    let stream = events.load(id).await?;
+    let state = DocumentState::from_events(stream.iter().map(|recorded| &recorded.event))?;
+    let hash = ContentHash::from_hex(&state.document.sha256).context("not a SHA-256 hash")?;
+    let bytes = blobs
+        .get(hash)
+        .await?
+        .context("the stored file is missing")?;
+    let page = PageImage::new(bytes)?;
+    let extension = match page.media_type() {
+        MediaType::Jpeg => "jpg",
+        MediaType::Png | MediaType::Pdf => "png",
+    };
+    let image = format!("{id}.{extension}");
+    let Some(label) = label(&state, image.clone()) else {
+        return Ok(false);
+    };
+    fs::write(dir.join(image), page.bytes())?;
+    let json = serde_json::to_string_pretty(&label)?;
+    fs::write(dir.join(format!("{id}.json")), json + "\n")?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -189,11 +209,14 @@ mod tests {
         let confirmed = reviewed(&events, &blobs, vec![("total", ReviewDecision::Confirmed)]).await;
         let dir = tempfile::tempdir().unwrap();
 
-        let written = export(&events, &blobs, &[fixed, confirmed], dir.path())
+        let unknown = DocumentId::new();
+        let exported = export(&events, &blobs, &[unknown, fixed, confirmed], dir.path())
             .await
             .unwrap();
 
-        assert_eq!(written, 1, "nothing to learn from a confirmation alone");
+        assert_eq!(exported.written, 1, "a confirmation alone teaches nothing");
+        assert_eq!(exported.failed.len(), 1);
+        assert_eq!(exported.failed[0].0, unknown);
         let cases = load_dir(dir.path()).unwrap();
         assert_eq!(cases[0].id, fixed.to_string());
         assert!(!cases[0].label.specimen);

@@ -5,7 +5,7 @@
 //! set. Each test uses fresh document ids, so tests share one database safely.
 
 use chrono::Utc;
-use docflow_core::events::{DocumentEvent, Stage};
+use docflow_core::events::{DocumentEvent, ReviewDecision, Stage};
 use docflow_core::{Document, DocumentId};
 use docflow_store::{EventStore, EventStoreError, PgEventStore};
 
@@ -134,4 +134,27 @@ async fn the_database_refuses_to_rewrite_history() {
 #[ignore = "needs Postgres (DATABASE_URL)"]
 async fn ping_succeeds_against_a_live_database() {
     store().await.ping().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres (DATABASE_URL)"]
+async fn only_reviewed_documents_are_listed_and_only_once() {
+    let store = store().await;
+    let (reviewed, untouched) = (DocumentId::new(), DocumentId::new());
+    let review = DocumentEvent::FieldReviewed {
+        field_name: "total".into(),
+        review: ReviewDecision::Confirmed,
+        reviewer: "specimen".into(),
+    };
+    let log = [uploaded(reviewed), review.clone(), review];
+    store.append(reviewed, 0, &log).await.unwrap();
+    store
+        .append(untouched, 0, &[uploaded(untouched)])
+        .await
+        .unwrap();
+
+    // The database is shared with other tests, so look only for these two.
+    let ids = store.reviewed_documents().await.unwrap();
+    assert_eq!(ids.iter().filter(|id| **id == reviewed).count(), 1);
+    assert!(!ids.contains(&untouched));
 }

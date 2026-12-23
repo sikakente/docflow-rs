@@ -9,9 +9,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::currency::is_iso_4217;
 use crate::document::{Document, DocumentKind};
 use crate::events::{DocumentEvent, ReviewDecision, Stage};
-use crate::extraction::{Confidence, ExtractedField};
+use crate::extraction::{Confidence, ExtractedField, FieldValue};
+use crate::reconcile::Flag;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum StateError {
@@ -19,8 +21,27 @@ pub enum StateError {
     NotUploaded,
     #[error("the document was already uploaded")]
     AlreadyUploaded,
-    #[error("field `{0}` was reviewed but never extracted")]
+    #[error("field `{0}` was reviewed or flagged but never extracted")]
     UnknownField(String),
+}
+
+/// Why a review can't be recorded. Checked before `FieldReviewed` is
+/// appended, so the log only holds reviews that make sense.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ReviewError {
+    #[error("the document has no field `{0}`")]
+    UnknownField(String),
+    #[error("extraction hasn't finished, so fields can't be reviewed yet")]
+    NotExtracted,
+    #[error("a correction must keep the field's type: expected {expected}, got {actual}")]
+    TypeMismatch {
+        expected: &'static str,
+        actual: &'static str,
+    },
+    #[error("`{0}` is not an ISO 4217 currency code")]
+    UnknownCurrency(String),
+    #[error("a rejection needs a reason")]
+    MissingReason,
 }
 
 /// Where a document is in the pipeline.
@@ -49,12 +70,17 @@ pub enum DocumentStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FieldState {
     pub extracted: ExtractedField,
+    /// Reconciliation rules this value broke. Any flag means review is needed,
+    /// however confident the model was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flags: Vec<Flag>,
     pub review: Option<ReviewDecision>,
 }
 
 impl FieldState {
     fn is_settled(&self, auto_approve: Confidence) -> bool {
-        self.review.is_some() || self.extracted.confidence.meets(auto_approve)
+        self.review.is_some()
+            || (self.flags.is_empty() && self.extracted.confidence.meets(auto_approve))
     }
 }
 
@@ -106,9 +132,26 @@ impl DocumentState {
                     field.name.clone(),
                     FieldState {
                         extracted: field.clone(),
+                        flags: Vec::new(),
                         review: None,
                     },
                 );
+                self.last_failure = None;
+            }
+            DocumentEvent::FieldFlagged {
+                field_name,
+                rule,
+                detail,
+            } => {
+                let field = self
+                    .fields
+                    .get_mut(field_name)
+                    .ok_or_else(|| StateError::UnknownField(field_name.clone()))?;
+                field.flags.push(Flag {
+                    field_name: field_name.clone(),
+                    rule: *rule,
+                    detail: detail.clone(),
+                });
                 self.last_failure = None;
             }
             DocumentEvent::ExtractionCompleted => {
@@ -134,6 +177,44 @@ impl DocumentState {
         }
         self.version += 1;
         Ok(())
+    }
+
+    /// Checks that `review` can be recorded for `field_name`: the field
+    /// exists, extraction has finished, and a correction keeps the field's
+    /// type, so a date can't be "corrected" into free text.
+    pub fn check_review(
+        &self,
+        field_name: &str,
+        review: &ReviewDecision,
+    ) -> Result<(), ReviewError> {
+        let field = self
+            .fields
+            .get(field_name)
+            .ok_or_else(|| ReviewError::UnknownField(field_name.to_owned()))?;
+        if !self.extraction_completed {
+            return Err(ReviewError::NotExtracted);
+        }
+        match review {
+            ReviewDecision::Rejected { reason } if reason.trim().is_empty() => {
+                Err(ReviewError::MissingReason)
+            }
+            ReviewDecision::Confirmed | ReviewDecision::Rejected { .. } => Ok(()),
+            ReviewDecision::Corrected { value } => {
+                let expected = field.extracted.value.type_name();
+                if value.type_name() != expected {
+                    return Err(ReviewError::TypeMismatch {
+                        expected,
+                        actual: value.type_name(),
+                    });
+                }
+                match value {
+                    FieldValue::Money { currency, .. } if !is_iso_4217(currency) => {
+                        Err(ReviewError::UnknownCurrency(currency.clone()))
+                    }
+                    _ => Ok(()),
+                }
+            }
+        }
     }
 
     /// Derives the status. Fields at or above `auto_approve` need no review.
@@ -323,6 +404,103 @@ mod tests {
         ];
         let state = DocumentState::from_events(&events).unwrap();
         assert_eq!(state.status(threshold()), DocumentStatus::Ready);
+    }
+
+    fn flagged(name: &str) -> DocumentEvent {
+        DocumentEvent::FieldFlagged {
+            field_name: name.into(),
+            rule: crate::reconcile::Rule::LineItemsMatchTotal,
+            detail: "line items sum to 775 but the total is 1775".into(),
+        }
+    }
+
+    fn reviewed(name: &str, review: ReviewDecision) -> DocumentEvent {
+        DocumentEvent::FieldReviewed {
+            field_name: name.into(),
+            review,
+            reviewer: "kenneth".into(),
+        }
+    }
+
+    #[test]
+    fn a_flag_needs_review_even_when_the_model_was_confident() {
+        let mut events = vec![
+            uploaded(),
+            classified(),
+            extracted("total", 0.99),
+            flagged("total"),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        assert_eq!(
+            state.status(threshold()),
+            DocumentStatus::NeedsReview {
+                pending_fields: vec!["total".into()]
+            }
+        );
+
+        events.push(reviewed("total", ReviewDecision::Confirmed));
+        let state = DocumentState::from_events(&events).unwrap();
+        assert_eq!(state.status(threshold()), DocumentStatus::Ready);
+    }
+
+    #[test]
+    fn re_extraction_clears_flags() {
+        let events = [
+            uploaded(),
+            extracted("total", 0.99),
+            flagged("total"),
+            extracted("total", 0.99),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        assert_eq!(state.status(threshold()), DocumentStatus::Ready);
+    }
+
+    #[test]
+    fn reviews_wait_for_extraction_to_finish() {
+        let state = DocumentState::from_events(&[uploaded(), extracted("date", 0.4)]).unwrap();
+        assert_eq!(
+            state.check_review("date", &ReviewDecision::Confirmed),
+            Err(ReviewError::NotExtracted)
+        );
+        assert_eq!(
+            state.check_review("nope", &ReviewDecision::Confirmed),
+            Err(ReviewError::UnknownField("nope".into()))
+        );
+    }
+
+    #[test]
+    fn corrections_keep_the_field_type_and_rejections_need_a_reason() {
+        let events = [
+            uploaded(),
+            extracted("merchant", 0.4),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        let text = ReviewDecision::Corrected {
+            value: FieldValue::Text("SPECIMEN BAKERY".into()),
+        };
+        assert_eq!(state.check_review("merchant", &text), Ok(()));
+
+        let money = ReviewDecision::Corrected {
+            value: FieldValue::Money {
+                amount_minor: 100,
+                currency: "GBP".into(),
+            },
+        };
+        assert_eq!(
+            state.check_review("merchant", &money),
+            Err(ReviewError::TypeMismatch {
+                expected: "text",
+                actual: "money"
+            })
+        );
+        let blank = ReviewDecision::Rejected { reason: " ".into() };
+        assert_eq!(
+            state.check_review("merchant", &blank),
+            Err(ReviewError::MissingReason)
+        );
     }
 
     #[test]

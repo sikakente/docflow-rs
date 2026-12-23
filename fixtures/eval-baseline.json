@@ -1,0 +1,8 @@
+{
+  "dataset": "fixtures/receipts",
+  "model": "replay",
+  "cases": 3,
+  "labelled": 42,
+  "correct": 36,
+  "spurious": 0
+}

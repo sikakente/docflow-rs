@@ -5,6 +5,8 @@ use std::sync::Arc;
 use docflow_core::Confidence;
 use docflow_store::{BlobStore, EventStore};
 
+use crate::processing::Processing;
+
 /// What handlers need. Stores are trait objects so tests swap in in-memory
 /// fakes and production uses Postgres and S3, with no generics leaking into
 /// every handler signature.
@@ -12,6 +14,7 @@ use docflow_store::{BlobStore, EventStore};
 pub struct AppState {
     pub events: Arc<dyn EventStore>,
     pub blobs: Arc<dyn BlobStore>,
+    pub processing: Arc<dyn Processing>,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
 }

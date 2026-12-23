@@ -1,0 +1,142 @@
+{
+  "kind": "receipt",
+  "confidence": 0.97,
+  "fields": {
+    "line_items": [
+      {
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4406,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Shoyu ramen",
+          "value": "Shoyu ramen",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4406,
+              "width": 0.2309,
+              "height": 0.0297
+            }
+          ]
+        },
+        "amount": {
+          "text": "980",
+          "value": "980",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8819,
+              "y": 0.4406,
+              "width": 0.0625,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "quantity": {
+          "text": "2",
+          "value": "2",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.5344,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Green tea",
+          "value": "Green tea",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.5344,
+              "width": 0.1875,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "300",
+          "value": "300",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8819,
+              "y": 0.5344,
+              "width": 0.0625,
+              "height": 0.0234
+            }
+          ]
+        }
+      }
+    ],
+    "merchant": {
+      "text": "KIOSK 42 NOODLE BAR",
+      "value": "KIOSK 42 NOODLE BAR",
+      "confidence": 0.86,
+      "boxes": [
+        {
+          "x": 0.2413,
+          "y": 0.1531,
+          "width": 0.5174,
+          "height": 0.0297
+        }
+      ]
+    },
+    "date": {
+      "text": "2026/10/27",
+      "value": "2026-10-27",
+      "confidence": 0.91,
+      "boxes": [
+        {
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    "currency": {
+      "text": "JPY",
+      "value": "JPY",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    "total": {
+      "text": "JPY 1730",
+      "value": "1730",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.7274,
+          "y": 0.625,
+          "width": 0.217,
+          "height": 0.0297
+        }
+      ]
+    }
+  }
+}

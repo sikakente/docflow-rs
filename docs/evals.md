@@ -43,6 +43,8 @@ make eval-model
 make eval-model EVAL_ARGS="--format cord --data data/cord/test --limit 20"
 ```
 
+Without a GPU, [`deploy/modal`](../deploy/modal) rents one for the length of the run.
+
 Pages are sent one at a time without a hint about their kind, as the worker does. If every page fails, the command fails and leaves the README alone. Some models answer with boxes in pixels rather than fractions of the page, which the schema check rejects; the report lists those errors ([ADR 0004](adr/0004-single-pass-vlm-extraction.md)).
 
 ## CORD

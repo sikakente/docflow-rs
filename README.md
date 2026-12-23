@@ -111,6 +111,8 @@ vllm serve Qwen/Qwen2.5-VL-7B-Instruct --max-model-len 16384
 # or: docker run --gpus all -p 8000:8000 vllm/vllm-openai --model Qwen/Qwen2.5-VL-7B-Instruct --max-model-len 16384
 ```
 
+**No GPU?** [`deploy/modal`](deploy/modal) serves the model on a rented one that shuts itself down when idle, with a token on the endpoint.
+
 **vLLM on Kubernetes** with [vllm-on-k8s](https://github.com/sikakente/vllm-on-k8s): deploy a vision model there, then port-forward its service and use the served model name:
 
 ```sh

@@ -10,8 +10,11 @@ Built as one reviewable PR per day. Days 1 to 5 are done.
 | 4 ✅ | Durable processing and review | `docflow-worker` crate: Restate service with journaled steps (load, extract, record, reconcile, complete), replay-safe appends, `ProcessingFailed` on every failed attempt with durable backoff and a terminal stop. Receipt reconciliation rules in `docflow-core` (line items sum to total, no future dates, ISO 4217 currency) that flag fields with `FieldFlagged`. Upload starts the workflow through Restate's ingress; `POST /documents/{id}/fields/{name}/review` records confirm, correct or reject. Restate in Docker Compose and the CI integration job, with an end-to-end test. See [ADR 0003](adr/0003-durable-workflow-engine.md) |
 | 5 ✅ | Evals and observability | `docflow-eval` CLI: per-field precision, recall and exact match with line-item alignment, document accuracy, calibration and auto-approve threshold analysis, Markdown and JSON reports, a CORD loader, and export of reviewer corrections as labelled pages. A deterministic CI eval job gated on a committed baseline. `docflow-telemetry`: OpenTelemetry traces over OTLP across the API, workflow steps and model calls, with GenAI attributes and per-document latency, and an optional Jaeger service. See [ADR 0006](adr/0006-evals.md), [ADR 0007](adr/0007-tracing.md) and the [evals guide](evals.md) |
 
+A 10-day review and improvement programme follows, one PR per day. What it found and when each item is planned: [review of 2026-12-23](reviews/2026-12-23-review.md).
+
 ## Later
 
+- A document-level review decision. A document with no fields is `needs_review`, but only fields can be settled today
 - A results table from a real model, on the fixtures and CORD, with an auto-approve threshold chosen from it (`make eval-model`; it needs a GPU)
 - MCP server so agents can search processed documents
 - Kubernetes manifests next to [vllm-on-k8s](https://github.com/sikakente/vllm-on-k8s)

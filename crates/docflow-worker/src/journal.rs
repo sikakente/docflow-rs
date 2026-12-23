@@ -28,7 +28,7 @@ use tracing::{Instrument, Span};
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum StepError {
     /// Infrastructure trouble, such as the event store being unreachable.
-    /// Restate retries the step with its own backoff for as long as it takes.
+    /// Restate retries the step with its own backoff, up to its own limit.
     /// Nothing is appended: the store may be what is down.
     #[error("{0}")]
     Transient(String),
@@ -109,8 +109,8 @@ impl Journal for Context<'_> {
                 match traced(&parent, name, step()).await {
                     Ok(value) => Ok(Json(value)),
                     // A plain error makes Restate retry the step. No retry
-                    // policy is set, so it uses the server's, which keeps
-                    // trying with backoff.
+                    // policy is set, so it uses the server's: backoff, then
+                    // by default a pause after 70 attempts (ADR 0003).
                     Err(StepError::Transient(reason)) => Err(HandlerError::from(reason)),
                     Err(StepError::Terminal(reason)) => Err(TerminalError::new(reason).into()),
                 }

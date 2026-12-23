@@ -9,7 +9,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use chrono::Utc;
-use docflow_core::events::{DocumentEvent, Stage};
+use docflow_core::events::DocumentEvent;
 use docflow_core::state::FieldState;
 use docflow_core::{Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, MediaType};
 use docflow_store::{ContentHash, EventStoreError, PutOutcome};
@@ -100,7 +100,7 @@ pub async fn upload(
     tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
 
     if let Err(error) = state.processing.start(id).await {
-        return Err(not_started(&state, id, &error).await);
+        start_unconfirmed(&state, id, &error).await?;
     }
 
     let body = Accepted {
@@ -162,23 +162,41 @@ pub(crate) async fn load(state: &AppState, id: DocumentId) -> Result<DocumentSta
         .map_err(|err| Problem::internal(&err))
 }
 
-/// The upload is stored and recorded, but nothing will process it. Rather
-/// than answer 202 for a document that will sit at `received` forever, the
-/// failure is appended to its log and the client gets a 503 naming the id.
-async fn not_started(state: &AppState, id: DocumentId, error: &StartError) -> Problem {
-    let failed = DocumentEvent::ProcessingFailed {
-        stage: Stage::Ingest,
-        reason: error.to_string(),
-        retryable: true,
-    };
-    if let Err(append) = state.events.append(id, 1, &[failed]).await {
-        tracing::error!(document_id = %id, error = %append, "could not record the failure to start");
+/// The upload is stored and recorded, but Restate didn't confirm the start.
+///
+/// Usually nothing will process the document. Rather than answer 202 for one
+/// that may sit at `received` forever, the failure is appended to its log and
+/// the client gets a 503 naming the id.
+///
+/// An error doesn't prove that, though: Restate may have accepted the request
+/// and the reply got lost. If the log has already moved on, the worker is
+/// running and the upload is accepted after all. If the worker writes later,
+/// it carries on after the failure recorded here (`append_once`).
+async fn start_unconfirmed(
+    state: &AppState,
+    id: DocumentId,
+    error: &StartError,
+) -> Result<(), Problem> {
+    let failed = DocumentEvent::start_failed(error.to_string());
+    match state.events.append(id, 1, &[failed]).await {
+        Ok(_) => {}
+        // Nobody else knows this id yet, so only the worker can have written.
+        Err(EventStoreError::Conflict { .. }) => {
+            tracing::warn!(document_id = %id, %error, "start reported as failed, but the worker is running");
+            return Ok(());
+        }
+        Err(append) => {
+            tracing::error!(document_id = %id, error = %append, "could not record the failure to start");
+        }
     }
-    tracing::error!(document_id = %id, %error, "processing not started");
-    Problem::new(
+    tracing::error!(document_id = %id, %error, "processing not confirmed as started");
+    Err(Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
-        format!("document {id} was stored, but processing could not be started; try again later"),
-    )
+        format!(
+            "document {id} was stored, but processing could not be confirmed as started; \
+             check GET /documents/{id} before uploading it again"
+        ),
+    ))
 }
 
 /// Reads the first part named `file`. Other parts are ignored so clients can

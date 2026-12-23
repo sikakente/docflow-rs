@@ -5,11 +5,13 @@
 //! is a pure fold over that log. That gives us replay, an audit trail for every
 //! extracted value, and one place where status rules live.
 
+pub mod currency;
 pub mod document;
 pub mod events;
 pub mod extraction;
 pub mod ids;
 pub mod media;
+pub mod reconcile;
 pub mod state;
 
 pub use document::{Document, DocumentKind};
@@ -17,4 +19,5 @@ pub use events::DocumentEvent;
 pub use extraction::{BoundingBox, Confidence, ExtractedField, FieldValue};
 pub use ids::{DocumentId, JobId};
 pub use media::MediaType;
+pub use reconcile::{ReconcileConfig, Reconciliation};
 pub use state::{DocumentState, DocumentStatus};

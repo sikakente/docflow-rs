@@ -10,20 +10,26 @@ authors.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 docflow-core.workspace = true
 docflow-store.workspace = true
+docflow-telemetry.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
+docflow-extract.workspace = true
+docflow-telemetry = { workspace = true, features = ["testing"] }
+docflow-worker.workspace = true
+restate-sdk.workspace = true
 tower.workspace = true
 
 [lints]

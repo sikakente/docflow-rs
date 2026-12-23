@@ -5,14 +5,16 @@ use std::net::SocketAddr;
 
 use anyhow::Context;
 use docflow_core::Confidence;
+use docflow_telemetry::LogFormat;
 
 /// Uploads above this are rejected unless `DOCFLOW_MAX_UPLOAD_BYTES` says
 /// otherwise. Large enough for a multi-page scanned PDF, small enough that a
 /// request held in memory can't exhaust the pod.
 const DEFAULT_MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 
-/// Fields at or above this confidence need no human review. Day 5 evals will
-/// set it from data; until then 0.9 is a conservative placeholder.
+/// Fields at or above this confidence need no human review. A
+/// starting point, not a measured one: `docflow-eval` shows which threshold a
+/// given model's results support, and it differs between models.
 const DEFAULT_AUTO_APPROVE: f32 = 0.9;
 
 #[derive(Clone, PartialEq)]
@@ -26,14 +28,8 @@ pub struct Config {
     pub s3_bucket: String,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LogFormat {
-    /// Human-readable, for local development.
-    Pretty,
-    /// One JSON object per line, for log shipping.
-    Json,
+    /// Restate's ingress, where processing is started.
+    pub restate_ingress_url: String,
 }
 
 impl Config {
@@ -83,6 +79,10 @@ impl Config {
             s3_bucket: required("S3_BUCKET")?,
             max_upload_bytes,
             auto_approve,
+            // Restate listens on 8080, the API's own default, so the local
+            // stack maps it to 8081 on the host.
+            restate_ingress_url: lookup("RESTATE_INGRESS_URL")
+                .unwrap_or_else(|| "http://localhost:8081".to_owned()),
         })
     }
 }
@@ -97,6 +97,7 @@ impl fmt::Debug for Config {
             .field("s3_bucket", &self.s3_bucket)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("auto_approve", &self.auto_approve)
+            .field("restate_ingress_url", &self.restate_ingress_url)
             .finish()
     }
 }

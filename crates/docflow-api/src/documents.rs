@@ -9,13 +9,14 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use chrono::Utc;
-use docflow_core::events::DocumentEvent;
+use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::state::FieldState;
 use docflow_core::{Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, MediaType};
 use docflow_store::{ContentHash, EventStoreError, PutOutcome};
 use serde::Serialize;
 
 use crate::problem::Problem;
+use crate::processing::StartError;
 use crate::state::AppState;
 
 /// Longest filename kept. Filenames are display metadata only; storage keys
@@ -49,10 +50,11 @@ struct Upload {
     bytes: Bytes,
 }
 
-/// Accepts a file, stores it by content hash and records `Uploaded`.
+/// Accepts a file, stores it by content hash, records `Uploaded` and starts
+/// processing.
 ///
 /// Returns 202 because processing (classification and extraction) happens
-/// later. The body has the id to poll with `GET /documents/{id}`.
+/// in the worker. The body has the id to poll with `GET /documents/{id}`.
 pub async fn upload(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
@@ -79,6 +81,7 @@ pub async fn upload(
         .map_err(|err| Problem::unavailable("object storage", &err))?;
 
     let id = DocumentId::new();
+    tracing::Span::current().record("document.id", tracing::field::display(id));
     let uploaded = DocumentEvent::Uploaded {
         document: Document {
             id,
@@ -95,6 +98,10 @@ pub async fn upload(
         .await
         .map_err(|err| store_problem(&err))?;
     tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
+
+    if let Err(error) = state.processing.start(id).await {
+        return Err(not_started(&state, id, &error).await);
+    }
 
     let body = Accepted {
         id,
@@ -114,9 +121,35 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<DocumentView>, Problem> {
-    let id: DocumentId = id
+    let id = parse_id(&id)?;
+    let folded = load(&state, id).await?;
+    Ok(Json(DocumentView::new(folded, &state)))
+}
+
+impl DocumentView {
+    pub(crate) fn new(folded: DocumentState, state: &AppState) -> Self {
+        Self {
+            id: folded.document.id,
+            status: folded.status(state.auto_approve),
+            kind: folded.kind,
+            fields: folded.fields,
+            version: folded.version,
+            document: folded.document,
+        }
+    }
+}
+
+/// Parses the id in the path, and puts it on the request's span.
+pub(crate) fn parse_id(id: &str) -> Result<DocumentId, Problem> {
+    let id = id
         .parse()
         .map_err(|_| Problem::bad_request(format!("`{id}` is not a valid document id")))?;
+    tracing::Span::current().record("document.id", tracing::field::display(id));
+    Ok(id)
+}
+
+/// Loads and folds a document's stream. 404 for an unknown id.
+pub(crate) async fn load(state: &AppState, id: DocumentId) -> Result<DocumentState, Problem> {
     let events = state
         .events
         .load(id)
@@ -125,17 +158,27 @@ pub async fn get(
     if events.is_empty() {
         return Err(Problem::not_found(format!("no document with id {id}")));
     }
-    let folded = DocumentState::from_events(events.iter().map(|recorded| &recorded.event))
-        .map_err(|err| Problem::internal(&err))?;
+    DocumentState::from_events(events.iter().map(|recorded| &recorded.event))
+        .map_err(|err| Problem::internal(&err))
+}
 
-    Ok(Json(DocumentView {
-        id,
-        status: folded.status(state.auto_approve),
-        kind: folded.kind,
-        fields: folded.fields,
-        version: folded.version,
-        document: folded.document,
-    }))
+/// The upload is stored and recorded, but nothing will process it. Rather
+/// than answer 202 for a document that will sit at `received` forever, the
+/// failure is appended to its log and the client gets a 503 naming the id.
+async fn not_started(state: &AppState, id: DocumentId, error: &StartError) -> Problem {
+    let failed = DocumentEvent::ProcessingFailed {
+        stage: Stage::Ingest,
+        reason: error.to_string(),
+        retryable: true,
+    };
+    if let Err(append) = state.events.append(id, 1, &[failed]).await {
+        tracing::error!(document_id = %id, error = %append, "could not record the failure to start");
+    }
+    tracing::error!(document_id = %id, %error, "processing not started");
+    Problem::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("document {id} was stored, but processing could not be started; try again later"),
+    )
 }
 
 /// Reads the first part named `file`. Other parts are ignored so clients can
@@ -213,7 +256,7 @@ fn too_large(limit: usize) -> Problem {
     )
 }
 
-fn store_problem(err: &EventStoreError) -> Problem {
+pub(crate) fn store_problem(err: &EventStoreError) -> Problem {
     match err {
         EventStoreError::Backend(_) => Problem::unavailable("the event store", err),
         // A conflict on a fresh id, or an unreadable stream, is a bug or data

@@ -1,2 +1,2 @@
 # Product names that clippy::doc_markdown would otherwise want in backticks.
-doc-valid-idents = ["MinIO", "PostgreSQL", ".."]
+doc-valid-idents = ["MinIO", "PostgreSQL", "GenAI", "OpenTelemetry", ".."]

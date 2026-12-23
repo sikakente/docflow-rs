@@ -101,6 +101,19 @@ pub enum FieldValue {
     Number(f64),
 }
 
+impl FieldValue {
+    /// The serde tag, for messages such as "expected a date".
+    #[must_use]
+    pub const fn type_name(&self) -> &'static str {
+        match self {
+            Self::Text(_) => "text",
+            Self::Date(_) => "date",
+            Self::Money { .. } => "money",
+            Self::Number(_) => "number",
+        }
+    }
+}
+
 /// One field the model extracted from a document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ExtractedField {

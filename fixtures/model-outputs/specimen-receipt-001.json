@@ -1,0 +1,183 @@
+{
+  "kind": "receipt",
+  "confidence": 0.98,
+  "fields": {
+    "merchant": {
+      "text": "LANTERN STREET BAKERY",
+      "value": "LANTERN STREET BAKERY",
+      "confidence": 0.97,
+      "boxes": [
+        {
+          "x": 0.2153,
+          "y": 0.1531,
+          "width": 0.5712,
+          "height": 0.0297
+        }
+      ]
+    },
+    "date": {
+      "text": "19/12/2026",
+      "value": "2026-12-19",
+      "confidence": 0.93,
+      "boxes": [
+        {
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    "currency": {
+      "text": "GBP",
+      "value": "GBP",
+      "confidence": 0.99,
+      "boxes": [
+        {
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    "total": {
+      "text": "£ 12.30",
+      "value": "12.30",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.7535,
+          "y": 0.625,
+          "width": 0.191,
+          "height": 0.0297
+        }
+      ]
+    },
+    "line_items": [
+      {
+        "description": {
+          "text": "Sourdough loaf",
+          "value": "Sourdough loaf",
+          "confidence": 0.97,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4406,
+              "width": 0.2934,
+              "height": 0.0297
+            }
+          ]
+        },
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.99,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4406,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "4.20",
+          "value": "4.20",
+          "confidence": 0.95,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.4406,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "description": {
+          "text": "Cinnamon bun",
+          "value": "Cinnamon bun",
+          "confidence": 0.97,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4875,
+              "width": 0.2517,
+              "height": 0.0234
+            }
+          ]
+        },
+        "quantity": {
+          "text": "2",
+          "value": "2",
+          "confidence": 0.99,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4875,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "5.00",
+          "value": "5.00",
+          "confidence": 0.95,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.4875,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "description": {
+          "text": "Flat white",
+          "value": "Flat white",
+          "confidence": 0.97,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.5344,
+              "width": 0.2083,
+              "height": 0.0234
+            }
+          ]
+        },
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.99,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.5344,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "3.10",
+          "value": "3.10",
+          "confidence": 0.95,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.5344,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,224 @@
+{
+  "kind": "receipt",
+  "confidence": 0.97,
+  "fields": {
+    "line_items": [
+      {
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4406,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Tomatoes 1kg",
+          "value": "Tomatoes 1kg",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4406,
+              "width": 0.2517,
+              "height": 0.0297
+            }
+          ]
+        },
+        "amount": {
+          "text": "2.49",
+          "value": "2.49",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.4406,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4875,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Olive oil 500ml",
+          "value": "Olive oil 500ml",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4875,
+              "width": 0.3142,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "6.99",
+          "value": "6.99",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.4875,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.5344,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Rye broad",
+          "value": "Rye broad",
+          "confidence": 0.84,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.5344,
+              "width": 0.1875,
+              "height": 0.0297
+            }
+          ]
+        },
+        "amount": {
+          "text": "2.15",
+          "value": "2.15",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.5344,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "quantity": {
+          "text": "6",
+          "value": "6",
+          "confidence": 0.88,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.5813,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "description": {
+          "text": "Sparkling water",
+          "value": "Sparkling water",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.5813,
+              "width": 0.3142,
+              "height": 0.0297
+            }
+          ]
+        },
+        "amount": {
+          "text": "3.54",
+          "value": "3.54",
+          "confidence": 0.96,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.5813,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      }
+    ],
+    "merchant": {
+      "text": "VOLTA GROCERS",
+      "value": "VOLTA GROCERS",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.3229,
+          "y": 0.1531,
+          "width": 0.3542,
+          "height": 0.0297
+        }
+      ]
+    },
+    "date": {
+      "text": "2026-11-03",
+      "value": "2026-11-03",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.0234
+        }
+      ]
+    },
+    "currency": {
+      "text": "EUR",
+      "value": "EUR",
+      "confidence": 0.96,
+      "boxes": [
+        {
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0642,
+          "height": 0.0234
+        }
+      ]
+    },
+    "total": {
+      "text": "EUR 16.17",
+      "value": "16.17",
+      "confidence": 0.58,
+      "boxes": [
+        {
+          "x": 0.6997,
+          "y": 0.6719,
+          "width": 0.2448,
+          "height": 0.0297
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "specimen": true,
+  "image": "specimen-receipt-003.png",
+  "kind": "receipt",
+  "fields": [
+    {
+      "name": "merchant",
+      "value": {
+        "type": "text",
+        "value": "KIOSK 42 NOODLE BAR"
+      },
+      "raw_text": "KIOSK 42 NOODLE BAR",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2413,
+          "y": 0.1531,
+          "width": 0.5174,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "date",
+      "value": {
+        "type": "date",
+        "value": "2026-10-21"
+      },
+      "raw_text": "2026/10/21",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    {
+      "name": "currency",
+      "value": {
+        "type": "text",
+        "value": "JPY"
+      },
+      "raw_text": "JPY",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4406,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].description",
+      "value": {
+        "type": "text",
+        "value": "Shoyu ramen"
+      },
+      "raw_text": "Shoyu ramen",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4406,
+          "width": 0.2309,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 980,
+          "currency": "JPY"
+        }
+      },
+      "raw_text": "980",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8819,
+          "y": 0.4406,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4875,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].description",
+      "value": {
+        "type": "text",
+        "value": "Gyoza (6)"
+      },
+      "raw_text": "Gyoza (6)",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4875,
+          "width": 0.1875,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 450,
+          "currency": "JPY"
+        }
+      },
+      "raw_text": "450",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8819,
+          "y": 0.4875,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].quantity",
+      "value": {
+        "type": "number",
+        "value": 2.0
+      },
+      "raw_text": "2",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.5344,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].description",
+      "value": {
+        "type": "text",
+        "value": "Green tea"
+      },
+      "raw_text": "Green tea",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.5344,
+          "width": 0.1875,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[2].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 300,
+          "currency": "JPY"
+        }
+      },
+      "raw_text": "300",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8819,
+          "y": 0.5344,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 1730,
+          "currency": "JPY"
+        }
+      },
+      "raw_text": "JPY 1730",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.7274,
+          "y": 0.625,
+          "width": 0.217,
+          "height": 0.0297
+        }
+      ]
+    }
+  ]
+}

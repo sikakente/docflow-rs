@@ -1,21 +1,24 @@
 //! Handler tests, driven in-process against in-memory stores.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use bytes::Bytes;
-use docflow_core::events::{DocumentEvent, RecordedEvent, Stage};
-use docflow_core::{Confidence, DocumentId};
+use chrono::NaiveDate;
+use docflow_core::events::{DocumentEvent, RecordedEvent, ReviewDecision, Stage};
+use docflow_core::{Confidence, DocumentId, ExtractedField, FieldValue};
 use docflow_store::{
     BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
     InMemoryEventStore, PutOutcome,
 };
+use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
 use tower::ServiceExt;
 
+use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
@@ -48,14 +51,39 @@ impl BlobStore for Down {
     async fn put(&self, _: ContentHash, _: Bytes, _: &str) -> Result<PutOutcome, BlobStoreError> {
         Err(BlobStoreError::Backend("connection refused".into()))
     }
+    async fn get(&self, _: ContentHash) -> Result<Option<Bytes>, BlobStoreError> {
+        Err(BlobStoreError::Backend("connection refused".into()))
+    }
     async fn ping(&self) -> Result<(), BlobStoreError> {
         Err(BlobStoreError::Backend("connection refused".into()))
+    }
+}
+
+/// Records which documents processing was started for, or refuses to start.
+#[derive(Default)]
+struct Starts {
+    ids: Mutex<Vec<DocumentId>>,
+    refuse: bool,
+}
+
+#[async_trait]
+impl Processing for Starts {
+    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+        if self.refuse {
+            return Err(StartError("Restate ingress returned 503".into()));
+        }
+        self.ids
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(document_id);
+        Ok(())
     }
 }
 
 struct Harness {
     events: Arc<InMemoryEventStore>,
     blobs: Arc<InMemoryBlobStore>,
+    starts: Arc<Starts>,
 }
 
 impl Harness {
@@ -63,11 +91,42 @@ impl Harness {
         Self {
             events: Arc::default(),
             blobs: Arc::default(),
+            starts: Arc::default(),
         }
     }
 
     fn app(&self) -> Router {
-        app_with(self.events.clone(), self.blobs.clone(), 1024 * 1024)
+        app_full(
+            self.events.clone(),
+            self.blobs.clone(),
+            1024 * 1024,
+            self.starts.clone(),
+        )
+    }
+
+    /// A document that has been extracted: `merchant` is confident, `date`
+    /// is not, so the document waits for review.
+    async fn extracted(&self) -> DocumentId {
+        let reply = send(self.app(), upload_request("file", None, PNG)).await;
+        let id: DocumentId = reply.body["id"].as_str().unwrap().parse().unwrap();
+        let field = |name: &str, value, confidence| DocumentEvent::FieldExtracted {
+            field: ExtractedField {
+                name: name.into(),
+                value,
+                raw_text: "SPECIMEN".into(),
+                confidence: Confidence::new(confidence).unwrap(),
+                evidence: vec![],
+            },
+            model: "fake".into(),
+        };
+        let date = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let events = [
+            field("merchant", FieldValue::Text("SPECIMEN BAKERY".into()), 0.97),
+            field("date", FieldValue::Date(date), 0.41),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        self.events.append(id, 1, &events).await.unwrap();
+        id
     }
 }
 
@@ -76,9 +135,19 @@ fn app_with(
     blobs: Arc<dyn BlobStore>,
     max_upload_bytes: usize,
 ) -> Router {
+    app_full(events, blobs, max_upload_bytes, Arc::new(Starts::default()))
+}
+
+fn app_full(
+    events: Arc<dyn EventStore>,
+    blobs: Arc<dyn BlobStore>,
+    max_upload_bytes: usize,
+    processing: Arc<dyn Processing>,
+) -> Router {
     app(AppState {
         events,
         blobs,
+        processing,
         max_upload_bytes,
         auto_approve: Confidence::new(0.9).unwrap(),
     })
@@ -105,6 +174,13 @@ async fn send(app: Router, request: Request<Body>) -> Reply {
         headers,
         body,
     }
+}
+
+fn review(id: DocumentId, field: &str, body: &Value) -> Request<Body> {
+    Request::post(format!("/documents/{id}/fields/{field}/review"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
 }
 
 fn get(path: &str) -> Request<Body> {
@@ -308,4 +384,166 @@ async fn reads_fold_the_whole_stream() {
     assert_eq!(doc.body["stage"], "classification");
     assert_eq!(doc.body["retryable"], true);
     assert_eq!(doc.body["version"], 2);
+}
+
+#[tokio::test]
+async fn an_upload_starts_processing_for_its_document() {
+    let harness = Harness::new();
+    let reply = send(harness.app(), upload_request("file", None, PNG)).await;
+    let id: DocumentId = reply.body["id"].as_str().unwrap().parse().unwrap();
+    let started = harness.starts.ids.lock().unwrap().clone();
+    assert_eq!(started, vec![id]);
+}
+
+#[tokio::test]
+async fn a_failed_start_is_recorded_and_reported_not_hidden() {
+    let harness = Harness::new();
+    let refusing = Arc::new(Starts {
+        refuse: true,
+        ..Starts::default()
+    });
+    let app = app_full(
+        harness.events.clone(),
+        harness.blobs.clone(),
+        1024,
+        refusing,
+    );
+    let reply = send(app, upload_request("file", None, PNG)).await;
+    assert_problem(&reply, StatusCode::SERVICE_UNAVAILABLE);
+
+    // The detail names the stored document, and its log says why it is stuck.
+    let detail = reply.body["detail"].as_str().unwrap();
+    let id = detail.split_whitespace().nth(1).unwrap();
+    let doc = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(doc.body["status"], "failed");
+    assert_eq!(doc.body["stage"], "ingest");
+    assert_eq!(doc.body["retryable"], true);
+}
+
+#[tokio::test]
+async fn reviews_settle_fields_until_the_document_is_ready() {
+    let harness = Harness::new();
+    let id = harness.extracted().await;
+    let before = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(before.body["status"], "needs_review");
+    assert_eq!(before.body["pending_fields"], serde_json::json!(["date"]));
+
+    let corrected = serde_json::json!({
+        "reviewer": "kenneth",
+        "decision": "corrected",
+        "value": {"type": "date", "value": "2026-12-18"},
+        "expected_version": 4,
+    });
+    let reply = send(harness.app(), review(id, "date", &corrected)).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(reply.body["status"], "ready");
+    assert_eq!(reply.body["version"], 5);
+    assert_eq!(
+        reply.body["fields"]["date"]["review"]["value"]["value"],
+        "2026-12-18"
+    );
+
+    let log = harness.events.load(id).await.unwrap();
+    assert!(matches!(
+        &log.last().unwrap().event,
+        DocumentEvent::FieldReviewed { review: ReviewDecision::Corrected { .. }, reviewer, .. }
+            if reviewer == "kenneth"
+    ));
+}
+
+#[tokio::test]
+async fn invalid_reviews_are_refused_with_the_reason() {
+    let harness = Harness::new();
+    let id = harness.extracted().await;
+    let cases = [
+        (
+            "date",
+            serde_json::json!({"reviewer": "k", "decision": "corrected", "value": {"type": "text", "value": "soon"}}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "date",
+            serde_json::json!({"reviewer": "k", "decision": "rejected", "reason": ""}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "date",
+            serde_json::json!({"reviewer": "", "decision": "confirmed"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "date",
+            serde_json::json!({"reviewer": "k", "decision": "maybe"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "missing",
+            serde_json::json!({"reviewer": "k", "decision": "confirmed"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "date",
+            serde_json::json!({"reviewer": "k", "decision": "confirmed", "expected_version": 2}),
+            StatusCode::CONFLICT,
+        ),
+    ];
+    for (field, body, status) in cases {
+        let reply = send(harness.app(), review(id, field, &body)).await;
+        assert_problem(&reply, status);
+    }
+    assert_eq!(harness.events.load(id).await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn fields_cannot_be_reviewed_before_extraction_finishes() {
+    let harness = Harness::new();
+    let reply = send(harness.app(), upload_request("file", None, PNG)).await;
+    let id: DocumentId = reply.body["id"].as_str().unwrap().parse().unwrap();
+    let field = DocumentEvent::FieldExtracted {
+        field: ExtractedField {
+            name: "merchant".into(),
+            value: FieldValue::Text("SPECIMEN".into()),
+            raw_text: "SPECIMEN".into(),
+            confidence: Confidence::new(0.5).unwrap(),
+            evidence: vec![],
+        },
+        model: "fake".into(),
+    };
+    harness.events.append(id, 1, &[field]).await.unwrap();
+
+    let body = serde_json::json!({"reviewer": "k", "decision": "confirmed"});
+    let reply = send(harness.app(), review(id, "merchant", &body)).await;
+    assert_problem(&reply, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_request_is_traced_by_route_and_joins_the_callers_trace() {
+    let capture = Capture::start();
+    let harness = Harness::new();
+    let id = harness.extracted().await;
+    let mut request = get(&format!("/documents/{id}"));
+    request.headers_mut().insert(
+        "traceparent",
+        "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+            .parse()
+            .unwrap(),
+    );
+
+    send(harness.app(), request).await;
+
+    let span = capture.span("GET /documents/{id}");
+    assert_eq!(attribute(&span, "document.id"), Some(id.to_string()));
+    assert_eq!(integer(&span, "http.response.status_code"), Some(200));
+    assert_eq!(span.parent_span_id.to_string(), "b7ad6b7169203331");
+}
+
+#[tokio::test]
+async fn an_outage_is_traced_as_an_error() {
+    let capture = Capture::start();
+    let app = app_with(Arc::new(Down), Arc::new(Down), 1024);
+
+    send(app, get(&format!("/documents/{}", DocumentId::new()))).await;
+
+    let span = capture.span("GET /documents/{id}");
+    assert_eq!(attribute(&span, "error.type").as_deref(), Some("503"));
 }

@@ -4,13 +4,25 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use docflow_api::processing::{Processing, StartError};
 use docflow_api::{AppState, app};
-use docflow_core::Confidence;
+use docflow_core::{Confidence, DocumentId};
 use docflow_store::{PgEventStore, S3BlobStore};
 use serde_json::Value;
 use tower::ServiceExt;
+
+/// Accepts every start. Processing through Restate is covered by `workflow.rs`.
+struct Accepting;
+
+#[async_trait]
+impl Processing for Accepting {
+    async fn start(&self, _: DocumentId) -> Result<(), StartError> {
+        Ok(())
+    }
+}
 
 async fn state() -> AppState {
     let url = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set for this test");
@@ -25,6 +37,7 @@ async fn state() -> AppState {
     AppState {
         events: Arc::new(events),
         blobs: Arc::new(blobs),
+        processing: Arc::new(Accepting),
         max_upload_bytes: 1024 * 1024,
         auto_approve: Confidence::new(0.9).unwrap(),
     }

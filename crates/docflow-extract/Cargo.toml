@@ -1,0 +1,31 @@
+[package]
+name = "docflow-extract"
+description = "Page classification and field extraction for docflow, using a vision-language model behind an OpenAI-compatible API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+docflow-core.workspace = true
+docflow-telemetry.workspace = true
+reqwest.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+docflow-telemetry = { workspace = true, features = ["testing"] }
+tokio.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

@@ -61,6 +61,7 @@ pub(crate) fn event_type(event: &DocumentEvent) -> &'static str {
         DocumentEvent::Uploaded { .. } => "uploaded",
         DocumentEvent::Classified { .. } => "classified",
         DocumentEvent::FieldExtracted { .. } => "field_extracted",
+        DocumentEvent::FieldFlagged { .. } => "field_flagged",
         DocumentEvent::ExtractionCompleted => "extraction_completed",
         DocumentEvent::FieldReviewed { .. } => "field_reviewed",
         DocumentEvent::ProcessingFailed { .. } => "processing_failed",

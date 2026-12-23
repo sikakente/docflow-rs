@@ -108,6 +108,10 @@ impl BlobStore for InMemoryBlobStore {
         Ok(PutOutcome::Created)
     }
 
+    async fn get(&self, hash: ContentHash) -> Result<Option<Bytes>, BlobStoreError> {
+        Ok(InMemoryBlobStore::get(self, hash).map(|(bytes, _)| bytes))
+    }
+
     async fn ping(&self) -> Result<(), BlobStoreError> {
         Ok(())
     }

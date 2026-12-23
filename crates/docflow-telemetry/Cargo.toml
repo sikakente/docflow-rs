@@ -1,0 +1,25 @@
+[package]
+name = "docflow-telemetry"
+description = "Logging and OpenTelemetry tracing for the docflow binaries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+
+[features]
+# An in-memory exporter, so other crates can assert on the spans they emit.
+testing = ["opentelemetry_sdk/testing"]
+
+[lints]
+workspace = true

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::{Document, DocumentKind};
 use crate::extraction::{Confidence, ExtractedField, FieldValue};
+use crate::reconcile::Rule;
 
 /// The pipeline stage an event or failure belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -41,6 +42,15 @@ pub enum DocumentEvent {
     FieldExtracted {
         field: ExtractedField,
         model: String,
+    },
+    /// A reconciliation rule found a problem with a field. The field then
+    /// needs review however confident the model was. Recorded instead of
+    /// failing the document: the values are probably mostly right, and a
+    /// person can settle the rest.
+    FieldFlagged {
+        field_name: String,
+        rule: Rule,
+        detail: String,
     },
     ExtractionCompleted,
     FieldReviewed {

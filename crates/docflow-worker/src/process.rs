@@ -75,7 +75,8 @@ pub enum Summary {
     AlreadyProcessed,
     Processed {
         kind: DocumentKind,
-        /// Fields waiting for a reviewer. Empty means auto-approved.
+        /// Fields waiting for a reviewer. Empty means auto-approved, unless
+        /// the document has no fields at all.
         pending: Vec<String>,
     },
 }

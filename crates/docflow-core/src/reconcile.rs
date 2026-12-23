@@ -79,7 +79,8 @@ pub struct Reconciliation {
 }
 
 impl Reconciliation {
-    /// True when nothing needs review.
+    /// True when no field needs review. A document without any fields still
+    /// does; [`DocumentState::status`](crate::DocumentState::status) decides that.
     #[must_use]
     pub fn auto_approved(&self) -> bool {
         self.pending.is_empty()

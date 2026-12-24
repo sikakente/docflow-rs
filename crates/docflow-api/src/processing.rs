@@ -15,10 +15,33 @@ const MAX_BODY_CHARS: usize = 256;
 #[error("could not start processing: {0}")]
 pub struct StartError(pub String);
 
+/// One request to process a document: the upload, or a later re-drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub document_id: DocumentId,
+    /// Sequence of the event that asked for it. No two runs share one.
+    pub requested_at: u64,
+}
+
+impl Run {
+    /// Makes repeating the same start harmless: Restate attaches it to the
+    /// invocation it already has. That is also why a re-drive needs a key of
+    /// its own, or it would attach to the run that failed.
+    ///
+    /// The upload keeps the plain document id, the key it has always had.
+    #[must_use]
+    pub fn idempotency_key(&self) -> String {
+        match self.requested_at {
+            1 => self.document_id.to_string(),
+            sequence => format!("{}:{sequence}", self.document_id),
+        }
+    }
+}
+
 /// Starts processing for an uploaded document.
 #[async_trait]
 pub trait Processing: Send + Sync {
-    async fn start(&self, document_id: DocumentId) -> Result<(), StartError>;
+    async fn start(&self, run: Run) -> Result<(), StartError>;
 }
 
 /// Restate's HTTP ingress.
@@ -46,18 +69,16 @@ impl RestateIngress {
 #[async_trait]
 impl Processing for RestateIngress {
     #[tracing::instrument(name = "start processing", skip_all, fields(otel.kind = "producer"))]
-    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+    async fn start(&self, run: Run) -> Result<(), StartError> {
         let mut request = self.http.post(&self.endpoint);
         // Restate keeps these with the invocation and hands them to the
         // worker, whose spans then join this trace.
         for (name, value) in docflow_telemetry::trace_headers() {
             request = request.header(name, value);
         }
-        // The document id doubles as the idempotency key: a retried start
-        // attaches to the invocation already running instead of adding one.
         let response = request
-            .header("idempotency-key", document_id.to_string())
-            .json(&document_id.to_string())
+            .header("idempotency-key", run.idempotency_key())
+            .json(&run.document_id.to_string())
             .send()
             .await
             .map_err(|error| StartError(error.without_url().to_string()))?;

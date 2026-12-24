@@ -49,4 +49,4 @@ Only the API writes a *retryable* failure at stage `ingest`; the worker's own ar
 - One extra service to run (a single binary, in `docker-compose.yml` and in the CI integration job).
 - Steps must be idempotent. Every append states the sequence it expects. If a step appended and then crashed before its result was journaled, the replayed append conflicts; `append_once` reloads the stream and treats identical events at that position as its own earlier write. Different events there mean a competing writer, which is a terminal error, except for a failure to start (above).
 - A document's invocation is deduplicated by Restate only for its idempotency retention window. Re-running the workflow for an already completed document is harmless anyway: `load` sees `ExtractionCompleted` and returns without doing anything.
-- A document left stuck (terminal failure, or a start that never reached Restate) has no way to be re-driven yet. That endpoint is on the roadmap.
+- A document left stuck (a terminal failure, or a start that never reached Restate) needs a person to re-drive it, under a new idempotency key. See [ADR 0008](0008-re-driving-stuck-documents.md).

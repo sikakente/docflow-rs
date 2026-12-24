@@ -55,6 +55,10 @@ A field needs review when its confidence is below `DOCFLOW_AUTO_APPROVE_CONFIDEN
 
 Reviews are only accepted once extraction has completed. An optional `expected_version` refuses the review if the document changed since the reviewer loaded it. When no field is pending, the status is `ready`. A document nothing was read from (an `unknown` kind, or a blank page) is `needs_review` with no `pending_fields`: there is no field to settle, so it stays there until document-level review exists ([roadmap](roadmap.md#later)).
 
+## Re-driving a stuck document
+
+`GET /documents/{id}` says `stuck: true` when nothing will move a document on: the worker gave up, the start failed, or the log has been silent for `DOCFLOW_STUCK_AFTER_SECS`. `POST /documents/{id}/reprocess` then appends `ReprocessingRequested`, which resets the state to `received`, and starts a new run. If an earlier run is still alive, its next append is refused, so only one run can write. See [ADR 0008](adr/0008-re-driving-stuck-documents.md).
+
 ## Evals
 
 ```mermaid

@@ -1,12 +1,14 @@
 //! HTTP API for docflow.
 //!
 //! Upload documents (which starts processing through Restate), read their
-//! state folded from the event log, review extracted fields, and probe health.
+//! state folded from the event log, re-drive stuck ones, review extracted
+//! fields, and probe health.
 
 pub mod config;
 pub mod documents;
 pub mod problem;
 pub mod processing;
+pub mod reprocess;
 pub mod review;
 pub mod routes;
 pub mod state;

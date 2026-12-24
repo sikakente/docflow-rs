@@ -444,6 +444,62 @@ async fn an_append_after_a_start_failure_is_still_only_written_once() {
     assert!(matches!(result, Err(StepError::Terminal(_))), "{result:?}");
 }
 
+/// While the model is working on the first run, someone re-drives the document
+/// and the new run finishes.
+struct ReDriven {
+    events: Arc<InMemoryEventStore>,
+    blobs: Arc<InMemoryBlobStore>,
+    id: DocumentId,
+    old: Arc<FakeExtractor>,
+    new: Arc<FakeExtractor>,
+}
+
+#[async_trait]
+impl Extractor for ReDriven {
+    async fn extract(
+        &self,
+        page: &PageImage,
+        hint: Option<DocumentKind>,
+    ) -> Result<Extraction, ExtractError> {
+        let request = DocumentEvent::ReprocessingRequested {
+            requested_by: "kenneth".into(),
+        };
+        self.events.append(self.id, 1, &[request]).await.unwrap();
+        let second = Harness {
+            events: self.events.clone(),
+            blobs: self.blobs.clone(),
+            extractor: self.new.clone(),
+            journal: LocalJournal::default(),
+        };
+        Box::pin(second.run(self.id)).await.unwrap();
+        self.old.extract(page, hint).await
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_was_re_driven_can_no_longer_write() {
+    // Whether the old run comes back with an answer or a failure.
+    for old_failures in [0, 1] {
+        let harness = Harness::new(FakeExtractor::new(receipt(775)));
+        let id = harness.upload(PNG).await;
+        let re_driven = Arc::new(ReDriven {
+            events: harness.events.clone(),
+            blobs: harness.blobs.clone(),
+            id,
+            old: Arc::new(FakeExtractor::new(receipt(1775)).failing(old_failures)),
+            new: harness.extractor.clone(),
+        });
+
+        let error = harness.run_with(re_driven, id).await.unwrap_err();
+
+        assert!(matches!(error, StepError::Terminal(_)), "{error:?}");
+        // One extraction, from the new run, and nothing after it.
+        let log = harness.log(id).await;
+        assert_eq!(log.len(), 1 + 1 + 1 + 4 + 1);
+        assert_eq!(harness.status(id).await, DocumentStatus::Ready);
+    }
+}
+
 #[test]
 fn backoff_doubles_up_to_the_cap() {
     let policy = RetryPolicy {

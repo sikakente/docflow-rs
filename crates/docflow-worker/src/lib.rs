@@ -15,7 +15,8 @@
 //! `ProcessingFailed`; retryable failures are tried again after a durable
 //! sleep, and the last failure is marked not retryable so the status shows
 //! the document is stuck. The invocation then fails too: it never reports
-//! success after a failure.
+//! success after a failure. A person can re-drive a stuck document, which
+//! starts a new invocation and stops any earlier one from writing (ADR 0008).
 
 pub mod append;
 pub mod config;

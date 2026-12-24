@@ -7,7 +7,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use bytes::Bytes;
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta};
 use docflow_core::events::{DocumentEvent, RecordedEvent, ReviewDecision, Stage};
 use docflow_core::{Confidence, DocumentId, DocumentKind, ExtractedField, FieldValue};
 use docflow_store::{
@@ -16,9 +16,10 @@ use docflow_store::{
 };
 use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
+use tokio::sync::Barrier;
 use tower::ServiceExt;
 
-use crate::processing::{Processing, StartError};
+use crate::processing::{Processing, Run, StartError};
 use crate::{AppState, app};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
@@ -59,23 +60,23 @@ impl BlobStore for Down {
     }
 }
 
-/// Records which documents processing was started for, or refuses to start.
+/// Records which runs were started, or refuses to start any.
 #[derive(Default)]
 struct Starts {
-    ids: Mutex<Vec<DocumentId>>,
+    runs: Mutex<Vec<Run>>,
     refuse: bool,
 }
 
 #[async_trait]
 impl Processing for Starts {
-    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+    async fn start(&self, run: Run) -> Result<(), StartError> {
         if self.refuse {
             return Err(StartError("Restate ingress returned 503".into()));
         }
-        self.ids
+        self.runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(document_id);
+            .push(run);
         Ok(())
     }
 }
@@ -86,14 +87,43 @@ struct ReplyLost(Arc<InMemoryEventStore>);
 
 #[async_trait]
 impl Processing for ReplyLost {
-    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+    async fn start(&self, run: Run) -> Result<(), StartError> {
         let classified = DocumentEvent::Classified {
             kind: DocumentKind::Receipt,
             confidence: Confidence::new(0.99).unwrap(),
             model: "fake".into(),
         };
-        self.0.append(document_id, 1, &[classified]).await.unwrap();
+        self.0
+            .append(run.document_id, run.requested_at, &[classified])
+            .await
+            .unwrap();
         Err(StartError("operation timed out".into()))
+    }
+}
+
+/// Makes two requests read the same version before either can append.
+struct ReadTogether {
+    inner: Arc<InMemoryEventStore>,
+    barrier: Barrier,
+}
+
+#[async_trait]
+impl EventStore for ReadTogether {
+    async fn append(
+        &self,
+        id: DocumentId,
+        expected: u64,
+        events: &[DocumentEvent],
+    ) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        self.inner.append(id, expected, events).await
+    }
+    async fn load(&self, id: DocumentId) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        let stream = self.inner.load(id).await;
+        self.barrier.wait().await;
+        stream
+    }
+    async fn ping(&self) -> Result<(), EventStoreError> {
+        self.inner.ping().await
     }
 }
 
@@ -112,13 +142,49 @@ impl Harness {
         }
     }
 
-    fn app(&self) -> Router {
-        app_full(
+    fn state(&self) -> AppState {
+        state_full(
             self.events.clone(),
             self.blobs.clone(),
             1024 * 1024,
             self.starts.clone(),
         )
+    }
+
+    fn app(&self) -> Router {
+        app(self.state())
+    }
+
+    /// The document and requesting event of each run started.
+    fn started(&self) -> Vec<(DocumentId, u64)> {
+        let runs = self.starts.runs.lock().unwrap();
+        runs.iter()
+            .map(|run| (run.document_id, run.requested_at))
+            .collect()
+    }
+
+    async fn uploaded(&self) -> DocumentId {
+        let reply = send(self.app(), upload_request("file", None, PNG)).await;
+        reply.body["id"].as_str().unwrap().parse().unwrap()
+    }
+
+    /// A document whose worker gave up after storing part of its work.
+    async fn gave_up(&self) -> DocumentId {
+        let id = self.uploaded().await;
+        let events = [
+            DocumentEvent::Classified {
+                kind: DocumentKind::Receipt,
+                confidence: Confidence::new(0.99).unwrap(),
+                model: "fake".into(),
+            },
+            DocumentEvent::ProcessingFailed {
+                stage: Stage::Extraction,
+                reason: "model timed out (gave up after 3 attempts)".into(),
+                retryable: false,
+            },
+        ];
+        self.events.append(id, 1, &events).await.unwrap();
+        id
     }
 
     /// A document that has been extracted: `merchant` is confident, `date`
@@ -161,13 +227,23 @@ fn app_full(
     max_upload_bytes: usize,
     processing: Arc<dyn Processing>,
 ) -> Router {
-    app(AppState {
+    app(state_full(events, blobs, max_upload_bytes, processing))
+}
+
+fn state_full(
+    events: Arc<dyn EventStore>,
+    blobs: Arc<dyn BlobStore>,
+    max_upload_bytes: usize,
+    processing: Arc<dyn Processing>,
+) -> AppState {
+    AppState {
         events,
         blobs,
         processing,
         max_upload_bytes,
         auto_approve: Confidence::new(0.9).unwrap(),
-    })
+        stuck_after: TimeDelta::minutes(15),
+    }
 }
 
 struct Reply {
@@ -197,6 +273,13 @@ fn review(id: DocumentId, field: &str, body: &Value) -> Request<Body> {
     Request::post(format!("/documents/{id}/fields/{field}/review"))
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn reprocess(id: DocumentId) -> Request<Body> {
+    Request::post(format!("/documents/{id}/reprocess"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"requested_by": "kenneth"}"#))
         .unwrap()
 }
 
@@ -408,8 +491,7 @@ async fn an_upload_starts_processing_for_its_document() {
     let harness = Harness::new();
     let reply = send(harness.app(), upload_request("file", None, PNG)).await;
     let id: DocumentId = reply.body["id"].as_str().unwrap().parse().unwrap();
-    let started = harness.starts.ids.lock().unwrap().clone();
-    assert_eq!(started, vec![id]);
+    assert_eq!(harness.started(), [(id, 1)]);
 }
 
 #[tokio::test]
@@ -549,6 +631,119 @@ async fn fields_cannot_be_reviewed_before_extraction_finishes() {
     let body = serde_json::json!({"reviewer": "k", "decision": "confirmed"});
     let reply = send(harness.app(), review(id, "merchant", &body)).await;
     assert_problem(&reply, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_stuck_document_is_re_driven_as_a_run_of_its_own() {
+    let harness = Harness::new();
+    let id = harness.gave_up().await;
+    let before = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(before.body["stuck"], true);
+
+    let reply = send(harness.app(), reprocess(id)).await;
+
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+    assert_eq!(reply.body["status"], "received");
+    assert_eq!(reply.body["stuck"], false);
+    assert_eq!(reply.body["version"], 4);
+    assert_eq!(harness.started(), [(id, 1), (id, 4)]);
+    let requested = DocumentEvent::ReprocessingRequested {
+        requested_by: "kenneth".into(),
+    };
+    assert_eq!(harness.events.load(id).await.unwrap()[3].event, requested);
+}
+
+#[tokio::test]
+async fn re_driving_twice_starts_one_run() {
+    let harness = Harness::new();
+
+    // One after the other: the second finds the document processing again.
+    let id = harness.gave_up().await;
+    send(harness.app(), reprocess(id)).await;
+    let second = send(harness.app(), reprocess(id)).await;
+    assert_problem(&second, StatusCode::CONFLICT);
+    assert_eq!(harness.started(), [(id, 1), (id, 4)]);
+
+    // Both having read the same version: only one gets to append after it.
+    let harness = Harness::new();
+    let id = harness.gave_up().await;
+    let both = Arc::new(ReadTogether {
+        inner: harness.events.clone(),
+        barrier: Barrier::new(2),
+    });
+    let app = app_full(both, harness.blobs.clone(), 1024, harness.starts.clone());
+    let (one, two) = tokio::join!(send(app.clone(), reprocess(id)), send(app, reprocess(id)));
+    let mut statuses = [one.status, two.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+    assert_eq!(harness.started(), [(id, 1), (id, 4)]);
+}
+
+#[tokio::test]
+async fn documents_that_are_not_stuck_are_left_alone() {
+    let harness = Harness::new();
+    let processing = harness.uploaded().await;
+    let finished = harness.extracted().await;
+    for (id, version) in [(processing, 1), (finished, 4)] {
+        let reply = send(harness.app(), reprocess(id)).await;
+        assert_problem(&reply, StatusCode::CONFLICT);
+        assert_eq!(harness.events.load(id).await.unwrap().len(), version);
+    }
+    let unknown = send(harness.app(), reprocess(DocumentId::new())).await;
+    assert_problem(&unknown, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_document_that_went_quiet_can_be_re_driven() {
+    // The API died between recording the upload and starting it.
+    let harness = Harness::new();
+    let id = harness.uploaded().await;
+    let app = app(AppState {
+        stuck_after: TimeDelta::zero(),
+        ..harness.state()
+    });
+    let doc = send(app.clone(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(doc.body["status"], "received");
+    assert_eq!(doc.body["stuck"], true);
+
+    let reply = send(app, reprocess(id)).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+}
+
+#[tokio::test]
+async fn a_re_drive_that_cannot_start_is_recorded_and_can_be_repeated() {
+    let harness = Harness::new();
+    let id = harness.gave_up().await;
+    let refusing = Arc::new(Starts {
+        refuse: true,
+        ..Starts::default()
+    });
+    let app = app_full(
+        harness.events.clone(),
+        harness.blobs.clone(),
+        1024,
+        refusing,
+    );
+    let reply = send(app, reprocess(id)).await;
+    assert_problem(&reply, StatusCode::SERVICE_UNAVAILABLE);
+    let log = harness.events.load(id).await.unwrap();
+    assert!(log[4].event.is_start_failure());
+
+    let reply = send(harness.app(), reprocess(id)).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+    assert_eq!(harness.started(), [(id, 1), (id, 6)]);
+}
+
+#[tokio::test]
+async fn a_name_postgres_cannot_store_is_refused() {
+    let harness = Harness::new();
+    let id = harness.gave_up().await;
+    let request = Request::post(format!("/documents/{id}/reprocess"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"requested_by": "a\u0000b"}"#))
+        .unwrap();
+    let reply = send(harness.app(), request).await;
+    assert_problem(&reply, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

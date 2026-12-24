@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::NaiveDate;
-use docflow_api::processing::{Processing, RestateIngress, StartError};
+use chrono::{NaiveDate, TimeDelta};
+use docflow_api::processing::{Processing, RestateIngress, Run, StartError};
 use docflow_api::{AppState, app};
 use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::{
@@ -105,8 +105,8 @@ struct ReplyLost {
 
 #[async_trait]
 impl Processing for ReplyLost {
-    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
-        self.ingress.start(document_id).await?;
+    async fn start(&self, run: Run) -> Result<(), StartError> {
+        self.ingress.start(run).await?;
         self.working.notified().await;
         Err(StartError("operation timed out".into()))
     }
@@ -217,6 +217,7 @@ async fn upload_process_and_review_through_restate() {
         processing: Arc::new(RestateIngress::new(&env("RESTATE_INGRESS_URL")).unwrap()),
         max_upload_bytes: 1024 * 1024,
         auto_approve: Confidence::new(0.9).unwrap(),
+        stuck_after: TimeDelta::minutes(15),
     });
 
     // A receipt: one failed attempt, a retry, then a flag for review.
@@ -287,6 +288,7 @@ async fn a_document_is_processed_even_if_the_reply_to_its_start_is_lost() {
         }),
         max_upload_bytes: 1024 * 1024,
         auto_approve: Confidence::new(0.9).unwrap(),
+        stuck_after: TimeDelta::minutes(15),
     });
 
     // The API can't tell that the start worked, so it says it isn't sure.
@@ -305,4 +307,39 @@ async fn a_document_is_processed_even_if_the_reply_to_its_start_is_lost() {
     go_on.notify_one();
     let doc = settled(&app, id).await;
     assert_eq!(doc["status"], "needs_review", "{doc}");
+}
+
+#[tokio::test]
+#[ignore = "needs a Restate server (RESTATE_INGRESS_URL, RESTATE_ADMIN_URL)"]
+async fn a_document_that_gave_up_is_processed_after_a_re_drive() {
+    let _alone = RESTATE.lock().await;
+    let events = Arc::new(InMemoryEventStore::default());
+    let blobs = Arc::new(InMemoryBlobStore::default());
+    // Both attempts of the first run fail, so it ends. Restate remembers that
+    // run under its idempotency key for a day.
+    let extractor = Arc::new(FakeExtractor::new(misread_receipt()).failing(2));
+    start_worker(events.clone(), blobs.clone(), extractor).await;
+    let app = app(AppState {
+        events: events.clone(),
+        blobs,
+        processing: Arc::new(RestateIngress::new(&env("RESTATE_INGRESS_URL")).unwrap()),
+        max_upload_bytes: 1024 * 1024,
+        auto_approve: Confidence::new(0.9).unwrap(),
+        stuck_after: TimeDelta::minutes(15),
+    });
+    let id = upload(&app, PNG).await;
+    let doc = settled(&app, id).await;
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(doc["stuck"], true);
+
+    let request = Request::post(format!("/documents/{id}/reprocess"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"requested_by": "kenneth"}).to_string()))
+        .unwrap();
+    let (status, doc) = call(&app, request).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{doc}");
+
+    let doc = settled(&app, id).await;
+    assert_eq!(doc["status"], "needs_review", "{doc}");
+    assert_eq!(doc["stuck"], false);
 }

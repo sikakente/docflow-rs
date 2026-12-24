@@ -80,7 +80,7 @@ STOPS = [
         END,
         [
             (
-                "Seven possible events",
+                "Eight possible events",
                 "This is the whole vocabulary of the system. If it isn’t here, it can’t be recorded.",
                 "pub enum DocumentEvent",
                 "Uploaded {",
@@ -134,8 +134,8 @@ STOPS = [
             (
                 "Start the work",
                 "If Restate can’t be reached, the caller hears about it instead of getting a false “accepted”.",
-                "if let Err(error) = state.processing",
-                "}",
+                "let run = Run {",
+                "})?;",
             ),
             (
                 "202 Accepted",

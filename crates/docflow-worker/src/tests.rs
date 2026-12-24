@@ -4,6 +4,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::{NaiveDate, Utc};
 use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::reconcile::Rule;
@@ -11,7 +12,7 @@ use docflow_core::{
     Confidence, Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, ExtractedField,
     FieldValue, ReconcileConfig,
 };
-use docflow_extract::{Extraction, FakeExtractor};
+use docflow_extract::{ExtractError, Extraction, Extractor, FakeExtractor, PageImage};
 use docflow_store::{BlobStore, ContentHash, EventStore, InMemoryBlobStore, InMemoryEventStore};
 use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde::Serialize;
@@ -123,10 +124,18 @@ impl Harness {
     }
 
     async fn run(&self, id: DocumentId) -> Result<Summary, StepError> {
+        self.run_with(self.extractor.clone(), id).await
+    }
+
+    async fn run_with(
+        &self,
+        extractor: Arc<dyn Extractor>,
+        id: DocumentId,
+    ) -> Result<Summary, StepError> {
         let processor = Processor {
             events: self.events.clone(),
             blobs: self.blobs.clone(),
-            extractor: self.extractor.clone(),
+            extractor,
             reconcile: ReconcileConfig::new(threshold()),
             retry: RetryPolicy {
                 max_attempts: 3,
@@ -149,6 +158,37 @@ impl Harness {
             .unwrap()
             .status(threshold())
     }
+}
+
+/// Stands in for the API losing Restate's reply: while the model is working,
+/// and so after the workflow loaded the stream, the API records that
+/// processing never started.
+struct StartReportedLost {
+    events: Arc<InMemoryEventStore>,
+    id: DocumentId,
+    inner: Arc<FakeExtractor>,
+}
+
+#[async_trait]
+impl Extractor for StartReportedLost {
+    async fn extract(
+        &self,
+        page: &PageImage,
+        hint: Option<DocumentKind>,
+    ) -> Result<Extraction, ExtractError> {
+        if self.inner.calls() == 0 {
+            self.events
+                .append(self.id, 1, &[start_failure()])
+                .await
+                .expect("the workflow has appended nothing yet");
+        }
+        self.inner.extract(page, hint).await
+    }
+}
+
+/// What the API appends when it can't confirm that Restate took the document.
+fn start_failure() -> DocumentEvent {
+    DocumentEvent::start_failed("could not start processing: operation timed out".into())
 }
 
 fn threshold() -> Confidence {
@@ -361,6 +401,46 @@ async fn a_repeated_append_is_recognised_and_a_competing_one_is_not() {
         retryable: true,
     }];
     let result = append_once(harness.events.as_ref(), id, 1, &other).await;
+    assert!(matches!(result, Err(StepError::Terminal(_))), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_start_wrongly_reported_as_failed_does_not_stop_the_workflow() {
+    // Whether the first thing the workflow records is a result or a failed attempt.
+    for failures_first in [0, 1] {
+        let harness = Harness::new(FakeExtractor::new(receipt(775)).failing(failures_first));
+        let id = harness.upload(PNG).await;
+        let extractor = Arc::new(StartReportedLost {
+            events: harness.events.clone(),
+            id,
+            inner: harness.extractor.clone(),
+        });
+
+        harness.run_with(extractor, id).await.unwrap();
+
+        // The API's event stays in the log, and the later success clears it.
+        assert_eq!(harness.log(id).await[1], start_failure());
+        assert_eq!(harness.status(id).await, DocumentStatus::Ready);
+    }
+}
+
+#[tokio::test]
+async fn an_append_after_a_start_failure_is_still_only_written_once() {
+    let harness = Harness::new(FakeExtractor::new(receipt(775)));
+    let id = harness.upload(PNG).await;
+    let store = harness.events.as_ref();
+    store.append(id, 1, &[start_failure()]).await.unwrap();
+    let events = receipt(775).into_events();
+    let last = 2 + events.len() as u64;
+
+    // The second call is the step running again after a crash.
+    assert_eq!(append_once(store, id, 1, &events).await, Ok(last));
+    assert_eq!(append_once(store, id, 1, &events).await, Ok(last));
+    assert_eq!(harness.log(id).await.len() as u64, last);
+
+    // Skipping a start failure doesn't let another writer's events through.
+    let other = [DocumentEvent::ExtractionCompleted];
+    let result = append_once(store, id, 1, &other).await;
     assert!(matches!(result, Err(StepError::Terminal(_))), "{result:?}");
 }
 

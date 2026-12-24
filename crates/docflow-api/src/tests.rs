@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use bytes::Bytes;
 use chrono::NaiveDate;
 use docflow_core::events::{DocumentEvent, RecordedEvent, ReviewDecision, Stage};
-use docflow_core::{Confidence, DocumentId, ExtractedField, FieldValue};
+use docflow_core::{Confidence, DocumentId, DocumentKind, ExtractedField, FieldValue};
 use docflow_store::{
     BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
     InMemoryEventStore, PutOutcome,
@@ -77,6 +77,23 @@ impl Processing for Starts {
             .unwrap_or_else(PoisonError::into_inner)
             .push(document_id);
         Ok(())
+    }
+}
+
+/// Restate accepted the start but its reply was lost, and by the time the API
+/// gave up waiting the worker had already recorded something.
+struct ReplyLost(Arc<InMemoryEventStore>);
+
+#[async_trait]
+impl Processing for ReplyLost {
+    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+        let classified = DocumentEvent::Classified {
+            kind: DocumentKind::Receipt,
+            confidence: Confidence::new(0.99).unwrap(),
+            model: "fake".into(),
+        };
+        self.0.append(document_id, 1, &[classified]).await.unwrap();
+        Err(StartError("operation timed out".into()))
     }
 }
 
@@ -418,6 +435,24 @@ async fn a_failed_start_is_recorded_and_reported_not_hidden() {
     assert_eq!(doc.body["status"], "failed");
     assert_eq!(doc.body["stage"], "ingest");
     assert_eq!(doc.body["retryable"], true);
+}
+
+#[tokio::test]
+async fn a_lost_reply_is_accepted_when_the_worker_has_already_started() {
+    let harness = Harness::new();
+    let app = app_full(
+        harness.events.clone(),
+        harness.blobs.clone(),
+        1024,
+        Arc::new(ReplyLost(harness.events.clone())),
+    );
+    // A 503 here would invite the client to upload the document again.
+    let reply = send(app, upload_request("file", None, PNG)).await;
+    assert_eq!(reply.status, StatusCode::ACCEPTED, "{:?}", reply.body);
+
+    let id = reply.body["id"].as_str().unwrap();
+    let doc = send(harness.app(), get(&format!("/documents/{id}"))).await;
+    assert_eq!(doc.body["status"], "classified");
 }
 
 #[tokio::test]

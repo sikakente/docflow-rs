@@ -67,6 +67,37 @@ pub enum DocumentEvent {
     },
 }
 
+impl DocumentEvent {
+    /// Processing could not be confirmed as started. Appended by the API right
+    /// after `Uploaded`; `reason` says what went wrong.
+    ///
+    /// This is a claim about the start request, not about the work: a request
+    /// that timed out may still have been accepted.
+    #[must_use]
+    pub fn start_failed(reason: String) -> Self {
+        Self::ProcessingFailed {
+            stage: Stage::Ingest,
+            reason,
+            retryable: true,
+        }
+    }
+
+    /// True for what [`Self::start_failed`] records. The worker's own `Ingest`
+    /// failures (a missing file, a bad hash) are never retryable, so this
+    /// tells the two apart, in old logs too.
+    #[must_use]
+    pub const fn is_start_failure(&self) -> bool {
+        matches!(
+            self,
+            Self::ProcessingFailed {
+                stage: Stage::Ingest,
+                retryable: true,
+                ..
+            }
+        )
+    }
+}
+
 /// An event with its position in the log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct RecordedEvent {

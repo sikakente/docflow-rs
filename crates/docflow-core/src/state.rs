@@ -51,11 +51,12 @@ pub enum DocumentStatus {
     Received,
     Classified,
     /// Extraction finished but some fields fall below the auto-approve threshold
-    /// and have not been reviewed yet.
+    /// and have not been reviewed yet. With no pending fields, nothing was
+    /// read from the page at all, and a person has to look at the document.
     NeedsReview {
         pending_fields: Vec<String>,
     },
-    /// Every field is either confident enough or has been reviewed.
+    /// There are fields, and each is either confident enough or reviewed.
     Ready,
     /// The most recent stage failed. A later successful event clears this, so a
     /// retry that works moves the document on.
@@ -234,7 +235,9 @@ impl DocumentState {
                 .filter(|(_, field)| !field.is_settled(auto_approve))
                 .map(|(name, _)| name.clone())
                 .collect();
-            return if pending_fields.is_empty() {
+            // "Every field is fine" is also true of no fields, which is how a
+            // kind without a schema, or a blank page, comes back.
+            return if pending_fields.is_empty() && !self.fields.is_empty() {
                 DocumentStatus::Ready
             } else {
                 DocumentStatus::NeedsReview { pending_fields }
@@ -322,6 +325,28 @@ mod tests {
         let state = DocumentState::from_events(&events).unwrap();
         assert_eq!(state.status(threshold()), DocumentStatus::Ready);
         assert_eq!(state.version, 4);
+    }
+
+    #[test]
+    fn a_document_nothing_was_read_from_is_never_ready() {
+        // How an invoice or a letter ends up today: classified as unknown,
+        // with no fields that could be pending.
+        let events = [
+            uploaded(),
+            DocumentEvent::Classified {
+                kind: DocumentKind::Unknown,
+                confidence: Confidence::new(0.97).unwrap(),
+                model: "test-model".into(),
+            },
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        assert_eq!(
+            state.status(threshold()),
+            DocumentStatus::NeedsReview {
+                pending_fields: vec![]
+            }
+        );
     }
 
     #[test]

@@ -80,7 +80,7 @@ curl localhost:8080/documents/<id>
 # {"id":"…","status":"needs_review","pending_fields":["date"],"version":…,"fields":{…},…}
 ```
 
-Statuses are `received`, `classified`, `needs_review` (with `pending_fields`), `ready`, and `failed` (with `stage`, `reason` and whether the worker is still retrying). A field needs review when its confidence is below `DOCFLOW_AUTO_APPROVE_CONFIDENCE` or a reconciliation rule flagged it (for receipts: line items must add up to the total, the date can't be in the future, the currency must be ISO 4217). Settle one:
+Statuses are `received`, `classified`, `needs_review` (with `pending_fields`, empty if nothing could be read from the page), `ready`, and `failed` (with `stage`, `reason` and whether the worker is still retrying). A field needs review when its confidence is below `DOCFLOW_AUTO_APPROVE_CONFIDENCE` or a reconciliation rule flagged it (for receipts: line items must add up to the total, the date can't be in the future, the currency must be ISO 4217). Settle one:
 
 ```sh
 curl -X POST localhost:8080/documents/<id>/fields/total/review \

@@ -9,23 +9,29 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use chrono::NaiveDate;
-use docflow_api::processing::RestateIngress;
+use docflow_api::processing::{Processing, RestateIngress, StartError};
 use docflow_api::{AppState, app};
 use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::{
     Confidence, DocumentId, DocumentKind, ExtractedField, FieldValue, ReconcileConfig,
 };
-use docflow_extract::{Extraction, FakeExtractor};
+use docflow_extract::{ExtractError, Extraction, Extractor, FakeExtractor, PageImage};
 use docflow_store::{EventStore, InMemoryBlobStore, InMemoryEventStore};
 use docflow_telemetry::testing::Capture;
 use docflow_worker::{DocumentProcessor, Processor, RetryPolicy};
 use restate_sdk::prelude::{Endpoint, HttpServer};
 use serde_json::{Value, json};
+use tokio::sync::{Mutex, Notify};
 use tower::ServiceExt;
+
+/// Restate sends new invocations to the deployment registered last, so only
+/// one test may have its worker registered at a time.
+static RESTATE: Mutex<()> = Mutex::const_new(());
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN receipt for the workflow test";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN, which the extractor can't read";
@@ -69,13 +75,53 @@ fn misread_receipt() -> Extraction {
     }
 }
 
+/// Holds the page until told to go on, so a test decides what happens while
+/// the model is working.
+struct Paused {
+    inner: FakeExtractor,
+    working: Arc<Notify>,
+    go_on: Arc<Notify>,
+}
+
+#[async_trait]
+impl Extractor for Paused {
+    async fn extract(
+        &self,
+        page: &PageImage,
+        hint: Option<DocumentKind>,
+    ) -> Result<Extraction, ExtractError> {
+        self.working.notify_one();
+        self.go_on.notified().await;
+        self.inner.extract(page, hint).await
+    }
+}
+
+/// Really starts processing, waits until the worker is on it, and then
+/// reports a timeout, as if Restate's reply had been lost.
+struct ReplyLost {
+    ingress: RestateIngress,
+    working: Arc<Notify>,
+}
+
+#[async_trait]
+impl Processing for ReplyLost {
+    async fn start(&self, document_id: DocumentId) -> Result<(), StartError> {
+        self.ingress.start(document_id).await?;
+        self.working.notified().await;
+        Err(StartError("operation timed out".into()))
+    }
+}
+
 /// Serves the worker on a free port and registers it with Restate.
-async fn start_worker(events: Arc<InMemoryEventStore>, blobs: Arc<InMemoryBlobStore>) {
+async fn start_worker(
+    events: Arc<InMemoryEventStore>,
+    blobs: Arc<InMemoryBlobStore>,
+    extractor: Arc<dyn Extractor>,
+) {
     let processor = Processor {
         events,
         blobs,
-        // The first call fails, to exercise a recorded failure and a retry.
-        extractor: Arc::new(FakeExtractor::new(misread_receipt()).failing(1)),
+        extractor,
         reconcile: ReconcileConfig::new(Confidence::new(0.9).unwrap()),
         retry: RetryPolicy {
             max_attempts: 2,
@@ -112,7 +158,7 @@ async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
     (status, serde_json::from_slice(&bytes).unwrap())
 }
 
-async fn upload(app: &Router, bytes: &[u8]) -> DocumentId {
+fn upload_request(bytes: &[u8]) -> Request<Body> {
     let boundary = "docflow-workflow-test";
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"specimen\"\r\n\r\n"
@@ -120,14 +166,17 @@ async fn upload(app: &Router, bytes: &[u8]) -> DocumentId {
     .into_bytes();
     body.extend(bytes);
     body.extend(format!("\r\n--{boundary}--\r\n").bytes());
-    let request = Request::post("/documents")
+    Request::post("/documents")
         .header(
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={boundary}"),
         )
         .body(Body::from(body))
-        .unwrap();
-    let (status, body) = call(app, request).await;
+        .unwrap()
+}
+
+async fn upload(app: &Router, bytes: &[u8]) -> DocumentId {
+    let (status, body) = call(app, upload_request(bytes)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     body["id"].as_str().unwrap().parse().unwrap()
 }
@@ -155,10 +204,13 @@ async fn settled(app: &Router, id: DocumentId) -> Value {
 #[tokio::test]
 #[ignore = "needs a Restate server (RESTATE_INGRESS_URL, RESTATE_ADMIN_URL)"]
 async fn upload_process_and_review_through_restate() {
+    let _alone = RESTATE.lock().await;
     let capture = Capture::start();
     let events = Arc::new(InMemoryEventStore::default());
     let blobs = Arc::new(InMemoryBlobStore::default());
-    start_worker(events.clone(), blobs.clone()).await;
+    // The first call fails, to exercise a recorded failure and a retry.
+    let extractor = Arc::new(FakeExtractor::new(misread_receipt()).failing(1));
+    start_worker(events.clone(), blobs.clone(), extractor).await;
     let app = app(AppState {
         events: events.clone(),
         blobs,
@@ -211,4 +263,46 @@ async fn upload_process_and_review_through_restate() {
         step.span_context.trace_id(),
         request.span_context.trace_id()
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a Restate server (RESTATE_INGRESS_URL, RESTATE_ADMIN_URL)"]
+async fn a_document_is_processed_even_if_the_reply_to_its_start_is_lost() {
+    let _alone = RESTATE.lock().await;
+    let events = Arc::new(InMemoryEventStore::default());
+    let blobs = Arc::new(InMemoryBlobStore::default());
+    let (working, go_on) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let extractor = Paused {
+        inner: FakeExtractor::new(misread_receipt()),
+        working: working.clone(),
+        go_on: go_on.clone(),
+    };
+    start_worker(events.clone(), blobs.clone(), Arc::new(extractor)).await;
+    let app = app(AppState {
+        events: events.clone(),
+        blobs,
+        processing: Arc::new(ReplyLost {
+            ingress: RestateIngress::new(&env("RESTATE_INGRESS_URL")).unwrap(),
+            working,
+        }),
+        max_upload_bytes: 1024 * 1024,
+        auto_approve: Confidence::new(0.9).unwrap(),
+    });
+
+    // The API can't tell that the start worked, so it says it isn't sure.
+    let (status, body) = call(&app, upload_request(PNG)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    let detail = body["detail"].as_str().unwrap();
+    let id: DocumentId = detail
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .expect("the problem names the document");
+    assert!(events.load(id).await.unwrap()[1].event.is_start_failure());
+
+    // The model answers after that was recorded, and the result still lands.
+    go_on.notify_one();
+    let doc = settled(&app, id).await;
+    assert_eq!(doc["status"], "needs_review", "{doc}");
 }

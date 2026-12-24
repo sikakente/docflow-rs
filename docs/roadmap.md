@@ -24,7 +24,7 @@ A 10-day review and improvement programme follows, one PR per day. What it found
 - Reuse earlier results when identical bytes are uploaded again (storage is already deduplicated)
 - Sweep for objects left without an `Uploaded` event after a failed append
 - Stream snapshots, if streams grow long enough for folding to cost
-- An endpoint to re-drive a stuck document (a terminal failure, or an upload whose processing never started)
+- Re-extract a finished document, for instance with a better model, without losing its reviews (a stuck one can be [re-driven](adr/0008-re-driving-stuck-documents.md))
 - Authenticate reviewers; today `reviewer` is a label from the request body
 - Scheduled evals against a GPU endpoint, and confidence from token log-probabilities
 - Let reviewers add a field the model missed

@@ -56,7 +56,7 @@ More detail in [docs/architecture.md](docs/architecture.md). Design decisions ar
 | [`docflow-worker`](crates/docflow-worker) | Durable processing: a Restate service that loads, extracts, reconciles and records each upload, with replay-safe appends, retries with backoff and terminal failures that stay visible. |
 | [`docflow-eval`](crates/docflow-eval) | Scores extractors against labelled pages: per-field precision, recall and exact match, calibration, a baseline gate for CI, and export of reviewer corrections as new labels. |
 | [`docflow-telemetry`](crates/docflow-telemetry) | Logs and OpenTelemetry traces for the binaries, and trace propagation through Restate. |
-| [`docflow-api`](crates/docflow-api) | HTTP API (axum): upload (which starts processing), read state, review fields. |
+| [`docflow-api`](crates/docflow-api) | HTTP API (axum): upload (which starts processing), read state, review fields, re-drive stuck documents. |
 
 ## Run it locally
 
@@ -87,6 +87,14 @@ curl -X POST localhost:8080/documents/<id>/fields/total/review \
   -H 'content-type: application/json' \
   -d '{"reviewer":"kenneth","decision":"corrected","value":{"type":"money","value":{"amount_minor":775,"currency":"GBP"}}}'
 # also: {"decision":"confirmed"} or {"decision":"rejected","reason":"…"}; add "expected_version" to refuse stale reviews
+```
+
+If processing gave up or never started, the document shows `"stuck": true`. Try it again:
+
+```sh
+curl -X POST localhost:8080/documents/<id>/reprocess \
+  -H 'content-type: application/json' -d '{"requested_by":"kenneth"}'
+# 202, or 409 if it is still processing or already finished
 ```
 
 Restate's UI at http://localhost:9070 shows each invocation, its journaled steps and any retries.

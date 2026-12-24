@@ -42,6 +42,8 @@ flowchart LR
     worker -.-> otel
 ```
 
+New here? The [interactive guide](docs/guide) walks through the system, the code and the setup, with no Rust needed to start.
+
 More detail in [docs/architecture.md](docs/architecture.md). Design decisions are recorded in [docs/adr](docs/adr).
 
 ## Workspace

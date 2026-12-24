@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test eval eval-baseline eval-model corrections integration run worker register env up traces down
+.PHONY: check fmt lint test eval eval-baseline eval-model corrections integration run worker register env up traces guide down
 
 check: fmt lint test eval ## Run everything CI runs
 
@@ -49,6 +49,9 @@ traces: ## Start Jaeger; then set OTEL_EXPORTER_OTLP_ENDPOINT in .env
 	docker compose --profile observability up -d jaeger
 	@echo "Set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 in .env and restart the API and worker."
 	@echo "Traces: http://localhost:16686"
+
+guide: ## Rebuild docs/guide/index.html from the committed code
+	python3 scripts/build-guide.py
 
 down:
 	docker compose --profile observability down

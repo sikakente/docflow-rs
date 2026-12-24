@@ -30,6 +30,7 @@ async fn main() -> anyhow::Result<()> {
         processing: Arc::new(RestateIngress::new(&config.restate_ingress_url)?),
         max_upload_bytes: config.max_upload_bytes,
         auto_approve: config.auto_approve,
+        stuck_after: config.stuck_after,
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)

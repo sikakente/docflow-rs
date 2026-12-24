@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use anyhow::Context;
+use chrono::TimeDelta;
 use docflow_core::Confidence;
 use docflow_telemetry::LogFormat;
 
@@ -17,6 +18,13 @@ const DEFAULT_MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 /// given model's results support, and it differs between models.
 const DEFAULT_AUTO_APPROVE: f32 = 0.9;
 
+/// A healthy run writes an event at least every few minutes: a model call is
+/// cut off after two by default, and so is the longest wait between attempts.
+const DEFAULT_STUCK_AFTER_SECS: u32 = 15 * 60;
+
+/// Below this, a document whose model call is merely slow would look stuck.
+const MIN_STUCK_AFTER_SECS: u32 = 60;
+
 #[derive(Clone, PartialEq)]
 pub struct Config {
     pub bind_addr: SocketAddr,
@@ -28,6 +36,7 @@ pub struct Config {
     pub s3_bucket: String,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
+    pub stuck_after: TimeDelta,
     /// Restate's ingress, where processing is started.
     pub restate_ingress_url: String,
 }
@@ -71,6 +80,17 @@ impl Config {
         let auto_approve = Confidence::new(auto_approve)
             .context("DOCFLOW_AUTO_APPROVE_CONFIDENCE must be within 0.0..=1.0")?;
 
+        let stuck_after: u32 = match lookup("DOCFLOW_STUCK_AFTER_SECS") {
+            None => DEFAULT_STUCK_AFTER_SECS,
+            Some(value) => value
+                .parse()
+                .context("DOCFLOW_STUCK_AFTER_SECS must be a whole number of seconds")?,
+        };
+        anyhow::ensure!(
+            stuck_after >= MIN_STUCK_AFTER_SECS,
+            "DOCFLOW_STUCK_AFTER_SECS must be at least {MIN_STUCK_AFTER_SECS}"
+        );
+
         Ok(Self {
             bind_addr,
             log_format,
@@ -79,6 +99,7 @@ impl Config {
             s3_bucket: required("S3_BUCKET")?,
             max_upload_bytes,
             auto_approve,
+            stuck_after: TimeDelta::seconds(stuck_after.into()),
             // Restate listens on 8080, the API's own default, so the local
             // stack maps it to 8081 on the host.
             restate_ingress_url: lookup("RESTATE_INGRESS_URL")
@@ -97,6 +118,7 @@ impl fmt::Debug for Config {
             .field("s3_bucket", &self.s3_bucket)
             .field("max_upload_bytes", &self.max_upload_bytes)
             .field("auto_approve", &self.auto_approve)
+            .field("stuck_after", &self.stuck_after)
             .field("restate_ingress_url", &self.restate_ingress_url)
             .finish()
     }
@@ -145,6 +167,7 @@ mod tests {
             ("DOCFLOW_LOG_FORMAT", "xml"),
             ("DOCFLOW_MAX_UPLOAD_BYTES", "lots"),
             ("DOCFLOW_AUTO_APPROVE_CONFIDENCE", "1.5"),
+            ("DOCFLOW_STUCK_AFTER_SECS", "5"),
         ] {
             let result = Config::from_lookup(|k| {
                 if k == key {

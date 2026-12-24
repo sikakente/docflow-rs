@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use serde::Serialize;
 
 use crate::state::AppState;
-use crate::{documents, review};
+use crate::{documents, reprocess, review};
 
 /// Room for multipart boundaries and part headers on top of the file itself,
 /// so a file exactly at the limit is still accepted.
@@ -44,6 +44,7 @@ pub fn router(state: AppState) -> Router {
             post(documents::upload).layer(DefaultBodyLimit::max(body_limit)),
         )
         .route("/documents/{id}", get(documents::get))
+        .route("/documents/{id}/reprocess", post(reprocess::reprocess))
         .route("/documents/{id}/fields/{name}/review", post(review::review))
         .with_state(state)
 }

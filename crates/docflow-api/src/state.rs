@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use chrono::TimeDelta;
 use docflow_core::Confidence;
 use docflow_store::{BlobStore, EventStore};
 
@@ -17,4 +18,6 @@ pub struct AppState {
     pub processing: Arc<dyn Processing>,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
+    /// How long a document may go without an event before it counts as stuck.
+    pub stuck_after: TimeDelta,
 }

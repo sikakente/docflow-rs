@@ -15,18 +15,19 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use chrono::Utc;
 use docflow_core::events::{DocumentEvent, ReviewDecision};
 use docflow_core::state::ReviewError;
 use docflow_store::EventStoreError;
 use serde::Deserialize;
 
-use crate::documents::{self, DocumentView};
+use crate::documents::{self, DocumentView, Loaded};
 use crate::problem::Problem;
 use crate::state::AppState;
 
-/// Longest reviewer name kept. There is no authentication yet, so this is a
+/// Longest name kept. There is no authentication yet, so this is a
 /// label, not an identity (see the roadmap).
-const MAX_REVIEWER_CHARS: usize = 100;
+const MAX_NAME_CHARS: usize = 100;
 
 #[derive(Debug, Deserialize)]
 pub struct ReviewRequest {
@@ -49,15 +50,9 @@ pub async fn review(
             format!("invalid review: {}", rejection.body_text()),
         )
     })?;
-    let reviewer = request.reviewer.trim();
-    if reviewer.is_empty() || reviewer.chars().count() > MAX_REVIEWER_CHARS {
-        return Err(Problem::new(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("`reviewer` must be 1 to {MAX_REVIEWER_CHARS} characters"),
-        ));
-    }
+    let reviewer = person("reviewer", &request.reviewer)?;
 
-    let mut folded = documents::load(&state, id).await?;
+    let Loaded { mut folded, .. } = documents::load(&state, id).await?;
     if let Some(expected) = request.expected_version
         && expected != folded.version
     {
@@ -72,22 +67,42 @@ pub async fn review(
         review: request.review,
         reviewer: reviewer.to_owned(),
     };
-    match state
+    let recorded = match state
         .events
         .append(id, folded.version, std::slice::from_ref(&event))
         .await
     {
-        Ok(_) => {}
+        Ok(recorded) => recorded,
         // Someone else wrote in between. Their change may affect this field,
         // so the reviewer reloads rather than the server retrying blindly.
         Err(EventStoreError::Conflict { actual, .. }) => return Err(changed(actual)),
         Err(error) => return Err(documents::store_problem(&error)),
-    }
+    };
     folded
         .apply(&event)
         .map_err(|error| Problem::internal(&error))?;
     tracing::info!(document_id = %id, field = %field_name, %reviewer, "field reviewed");
-    Ok(Json(DocumentView::new(folded, &state)))
+    let updated_at = recorded
+        .last()
+        .map_or_else(Utc::now, |last| last.recorded_at);
+    let loaded = Loaded { folded, updated_at };
+    Ok(Json(DocumentView::new(loaded, &state)))
+}
+
+/// Checks the name of whoever is making a request, sent as `field`.
+pub(crate) fn person<'a>(field: &str, name: &'a str) -> Result<&'a str, Problem> {
+    let name = name.trim();
+    // Control characters include NUL, which Postgres can't store in JSON.
+    if name.is_empty()
+        || name.chars().count() > MAX_NAME_CHARS
+        || name.chars().any(char::is_control)
+    {
+        return Err(Problem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("`{field}` must be 1 to {MAX_NAME_CHARS} printable characters"),
+        ));
+    }
+    Ok(name)
 }
 
 fn changed(version: u64) -> Problem {

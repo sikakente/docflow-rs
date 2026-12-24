@@ -8,15 +8,15 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use docflow_core::events::DocumentEvent;
-use docflow_core::state::FieldState;
+use docflow_core::state::{FieldState, ReprocessError};
 use docflow_core::{Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, MediaType};
 use docflow_store::{ContentHash, EventStoreError, PutOutcome};
 use serde::Serialize;
 
 use crate::problem::Problem;
-use crate::processing::StartError;
+use crate::processing::Run;
 use crate::state::AppState;
 
 /// Longest filename kept. Filenames are display metadata only; storage keys
@@ -41,7 +41,19 @@ pub struct DocumentView {
     /// Sequence of the last event. Later write endpoints take it back as the
     /// expected version, for optimistic concurrency.
     pub version: u64,
+    /// When the last event was recorded.
+    pub updated_at: DateTime<Utc>,
+    /// Nothing will move this document on by itself, as far as its log can
+    /// tell. `POST /documents/{id}/reprocess` is accepted exactly when this
+    /// is true.
+    pub stuck: bool,
     pub document: Document,
+}
+
+/// A document's state, and when it last changed.
+pub(crate) struct Loaded {
+    pub folded: DocumentState,
+    pub updated_at: DateTime<Utc>,
 }
 
 struct Upload {
@@ -99,9 +111,19 @@ pub async fn upload(
         .map_err(|err| store_problem(&err))?;
     tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
 
-    if let Err(error) = state.processing.start(id).await {
-        start_unconfirmed(&state, id, &error).await?;
-    }
+    let run = Run {
+        document_id: id,
+        requested_at: 1,
+    };
+    start(&state, run).await.map_err(|StartUnconfirmed| {
+        Problem::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "document {id} was stored, but processing could not be confirmed as started; \
+                 check GET /documents/{id} before uploading it again"
+            ),
+        )
+    })?;
 
     let body = Accepted {
         id,
@@ -122,20 +144,31 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<DocumentView>, Problem> {
     let id = parse_id(&id)?;
-    let folded = load(&state, id).await?;
-    Ok(Json(DocumentView::new(folded, &state)))
+    let loaded = load(&state, id).await?;
+    Ok(Json(DocumentView::new(loaded, &state)))
 }
 
 impl DocumentView {
-    pub(crate) fn new(folded: DocumentState, state: &AppState) -> Self {
+    pub(crate) fn new(loaded: Loaded, state: &AppState) -> Self {
+        let stuck = loaded.check_reprocess(state).is_ok();
+        let Loaded { folded, updated_at } = loaded;
         Self {
             id: folded.document.id,
             status: folded.status(state.auto_approve),
             kind: folded.kind,
             fields: folded.fields,
             version: folded.version,
+            updated_at,
+            stuck,
             document: folded.document,
         }
+    }
+}
+
+impl Loaded {
+    pub(crate) fn check_reprocess(&self, state: &AppState) -> Result<(), ReprocessError> {
+        let idle = Utc::now() - self.updated_at;
+        self.folded.check_reprocess(idle, state.stuck_after)
     }
 }
 
@@ -149,38 +182,47 @@ pub(crate) fn parse_id(id: &str) -> Result<DocumentId, Problem> {
 }
 
 /// Loads and folds a document's stream. 404 for an unknown id.
-pub(crate) async fn load(state: &AppState, id: DocumentId) -> Result<DocumentState, Problem> {
+pub(crate) async fn load(state: &AppState, id: DocumentId) -> Result<Loaded, Problem> {
     let events = state
         .events
         .load(id)
         .await
         .map_err(|err| store_problem(&err))?;
-    if events.is_empty() {
+    let Some(last) = events.last() else {
         return Err(Problem::not_found(format!("no document with id {id}")));
-    }
-    DocumentState::from_events(events.iter().map(|recorded| &recorded.event))
-        .map_err(|err| Problem::internal(&err))
+    };
+    let folded = DocumentState::from_events(events.iter().map(|recorded| &recorded.event))
+        .map_err(|err| Problem::internal(&err))?;
+    Ok(Loaded {
+        folded,
+        updated_at: last.recorded_at,
+    })
 }
 
-/// The upload is stored and recorded, but Restate didn't confirm the start.
+/// Restate didn't confirm a start, and the log doesn't show the run at work.
+pub(crate) struct StartUnconfirmed;
+
+/// Starts `run`, and records it in the document's log if that fails.
 ///
-/// Usually nothing will process the document. Rather than answer 202 for one
-/// that may sit at `received` forever, the failure is appended to its log and
-/// the client gets a 503 naming the id.
+/// Usually a failure means nothing will process the document. Rather than
+/// answer 202 for one that may sit at `received` forever, the failure is
+/// appended and the caller tells the client.
 ///
 /// An error doesn't prove that, though: Restate may have accepted the request
-/// and the reply got lost. If the log has already moved on, the worker is
-/// running and the upload is accepted after all. If the worker writes later,
-/// it carries on after the failure recorded here (`append_once`).
-async fn start_unconfirmed(
-    state: &AppState,
-    id: DocumentId,
-    error: &StartError,
-) -> Result<(), Problem> {
+/// and the reply got lost. If the log has already moved on, the document is
+/// being worked on and the start counts as accepted after all. If the worker
+/// writes later, it carries on after the failure recorded here
+/// (`append_once`).
+pub(crate) async fn start(state: &AppState, run: Run) -> Result<(), StartUnconfirmed> {
+    let Err(error) = state.processing.start(run).await else {
+        return Ok(());
+    };
+    let id = run.document_id;
     let failed = DocumentEvent::start_failed(error.to_string());
-    match state.events.append(id, 1, &[failed]).await {
+    match state.events.append(id, run.requested_at, &[failed]).await {
         Ok(_) => {}
-        // Nobody else knows this id yet, so only the worker can have written.
+        // Only a worker writes to a document that was just uploaded or
+        // re-driven: another re-drive is refused while this one is fresh.
         Err(EventStoreError::Conflict { .. }) => {
             tracing::warn!(document_id = %id, %error, "start reported as failed, but the worker is running");
             return Ok(());
@@ -190,13 +232,7 @@ async fn start_unconfirmed(
         }
     }
     tracing::error!(document_id = %id, %error, "processing not confirmed as started");
-    Err(Problem::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        format!(
-            "document {id} was stored, but processing could not be confirmed as started; \
-             check GET /documents/{id} before uploading it again"
-        ),
-    ))
+    Err(StartUnconfirmed)
 }
 
 /// Reads the first part named `file`. Other parts are ignored so clients can

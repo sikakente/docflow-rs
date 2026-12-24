@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::TimeDelta;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -42,6 +43,16 @@ pub enum ReviewError {
     UnknownCurrency(String),
     #[error("a rejection needs a reason")]
     MissingReason,
+}
+
+/// Why a document can't be re-driven.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ReprocessError {
+    /// Starting again would throw away finished work and any reviews of it.
+    #[error("extraction has finished, so there is nothing to re-drive")]
+    Completed,
+    #[error("the document may still be processing")]
+    InProgress,
 }
 
 /// Where a document is in the pipeline.
@@ -124,8 +135,11 @@ impl DocumentState {
         match event {
             DocumentEvent::Uploaded { .. } => return Err(StateError::AlreadyUploaded),
             DocumentEvent::Classified { kind, .. } => {
+                // Every extraction starts by classifying. Fields from an
+                // earlier one must not mix with the new ones: a second pass
+                // may find fewer line items.
+                self.start_over();
                 self.kind = Some(*kind);
-                self.last_failure = None;
             }
             DocumentEvent::FieldExtracted { field, .. } => {
                 // A re-extraction replaces the value and drops any stale review.
@@ -175,9 +189,40 @@ impl DocumentState {
             } => {
                 self.last_failure = Some((*stage, reason.clone(), *retryable));
             }
+            DocumentEvent::ReprocessingRequested { .. } => self.start_over(),
         }
         self.version += 1;
         Ok(())
+    }
+
+    /// Forgets everything but the upload itself.
+    fn start_over(&mut self) {
+        self.kind = None;
+        self.fields.clear();
+        self.extraction_completed = false;
+        self.last_failure = None;
+    }
+
+    /// Checks that the document is stuck, so that processing it again is
+    /// useful. `idle` is the time since its last event.
+    ///
+    /// Some logs say outright that no more is coming: a failure that won't be
+    /// retried, or a start that wasn't confirmed. Others just stop, when a
+    /// process died before the start or Restate paused the run. Silence is
+    /// the only sign of those, so they count once `idle` reaches
+    /// `stuck_after`. That is a guess, and re-driving on a wrong guess is
+    /// safe: whichever run appends first wins, and the other one stops.
+    pub fn check_reprocess(
+        &self,
+        idle: TimeDelta,
+        stuck_after: TimeDelta,
+    ) -> Result<(), ReprocessError> {
+        match &self.last_failure {
+            Some((_, _, false) | (Stage::Ingest, _, true)) => Ok(()),
+            _ if self.extraction_completed => Err(ReprocessError::Completed),
+            _ if idle >= stuck_after => Ok(()),
+            _ => Err(ReprocessError::InProgress),
+        }
     }
 
     /// Checks that `review` can be recorded for `field_name`: the field
@@ -480,6 +525,82 @@ mod tests {
         ];
         let state = DocumentState::from_events(&events).unwrap();
         assert_eq!(state.status(threshold()), DocumentStatus::Ready);
+    }
+
+    #[test]
+    fn a_new_extraction_replaces_every_field_of_the_last_one() {
+        let events = [
+            uploaded(),
+            classified(),
+            extracted("line_items[0].amount", 0.99),
+            extracted("line_items[1].amount", 0.99),
+            classified(),
+            extracted("line_items[0].amount", 0.99),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        let fields: Vec<_> = state.fields.keys().collect();
+        assert_eq!(fields, ["line_items[0].amount"]);
+    }
+
+    fn check_reprocess(events: &[DocumentEvent], idle_mins: i64) -> Result<(), ReprocessError> {
+        DocumentState::from_events(events)
+            .unwrap()
+            .check_reprocess(TimeDelta::minutes(idle_mins), TimeDelta::minutes(15))
+    }
+
+    #[test]
+    fn a_document_is_stuck_when_its_log_says_so_or_goes_quiet() {
+        let gave_up = DocumentEvent::ProcessingFailed {
+            stage: Stage::Extraction,
+            reason: "gave up".into(),
+            retryable: false,
+        };
+        assert_eq!(check_reprocess(&[uploaded(), gave_up], 0), Ok(()));
+        let not_started = DocumentEvent::start_failed("timed out".into());
+        assert_eq!(check_reprocess(&[uploaded(), not_started], 0), Ok(()));
+
+        // Never started, waiting to retry, or cut off halfway: only time tells.
+        for events in [
+            vec![uploaded()],
+            vec![uploaded(), failed(Stage::Extraction)],
+            vec![uploaded(), classified(), extracted("total", 0.9)],
+        ] {
+            let early = check_reprocess(&events, 14);
+            assert_eq!(early, Err(ReprocessError::InProgress));
+            assert_eq!(check_reprocess(&events, 15), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_finished_document_is_never_stuck() {
+        let events = [
+            uploaded(),
+            classified(),
+            extracted("total", 0.4),
+            DocumentEvent::ExtractionCompleted,
+        ];
+        let result = check_reprocess(&events, 60 * 24);
+        assert_eq!(result, Err(ReprocessError::Completed));
+    }
+
+    #[test]
+    fn a_re_drive_starts_again_from_the_upload() {
+        let events = [
+            uploaded(),
+            classified(),
+            extracted("total", 0.97),
+            failed(Stage::Extraction),
+            DocumentEvent::ReprocessingRequested {
+                requested_by: "kenneth".into(),
+            },
+        ];
+        let state = DocumentState::from_events(&events).unwrap();
+        assert_eq!(state.status(threshold()), DocumentStatus::Received);
+        assert!(state.fields.is_empty());
+        // It is processing again, so a second re-drive has to wait.
+        let again = check_reprocess(&events, 0);
+        assert_eq!(again, Err(ReprocessError::InProgress));
     }
 
     #[test]

@@ -65,6 +65,13 @@ pub enum DocumentEvent {
         reason: String,
         retryable: bool,
     },
+    /// Someone asked for a stuck document to be processed again (ADR 0008).
+    /// The new run starts from nothing, and any run still going from before
+    /// can no longer append, because the log has moved past the position it
+    /// expects.
+    ReprocessingRequested {
+        requested_by: String,
+    },
 }
 
 impl DocumentEvent {

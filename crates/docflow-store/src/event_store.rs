@@ -65,6 +65,7 @@ pub(crate) fn event_type(event: &DocumentEvent) -> &'static str {
         DocumentEvent::ExtractionCompleted => "extraction_completed",
         DocumentEvent::FieldReviewed { .. } => "field_reviewed",
         DocumentEvent::ProcessingFailed { .. } => "processing_failed",
+        DocumentEvent::ReprocessingRequested { .. } => "reprocessing_requested",
     }
 }
 
@@ -82,6 +83,9 @@ mod tests {
                 stage: Stage::Ingest,
                 reason: "test".into(),
                 retryable: false,
+            },
+            DocumentEvent::ReprocessingRequested {
+                requested_by: "test".into(),
             },
         ];
         for event in &events {

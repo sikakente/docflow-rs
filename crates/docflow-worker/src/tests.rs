@@ -129,10 +129,6 @@ impl<E: Extractor + 'static> Harness<E> {
     }
 
     async fn run(&self, id: DocumentId) -> Result<Summary, StepError> {
-        self.run_logging(id, false).await
-    }
-
-    async fn run_logging(&self, id: DocumentId, log_content: bool) -> Result<Summary, StepError> {
         let processor = Processor {
             events: self.events.clone(),
             blobs: self.blobs.clone(),
@@ -143,7 +139,7 @@ impl<E: Extractor + 'static> Harness<E> {
                 initial_backoff: Duration::from_secs(1),
                 max_backoff: Duration::from_mins(1),
             },
-            log_content,
+            log_content: false,
         };
         process(&self.journal, Arc::new(processor), id)
             .instrument(process::span(id))
@@ -458,8 +454,16 @@ async fn rejected_answer(log_content: bool) -> (String, String, Vec<DocumentEven
         .with_max_level(tracing::Level::TRACE)
         .with_writer(move || writer.clone())
         .finish();
-    let error = harness
-        .run_logging(id, log_content)
+    let processor = Processor {
+        events: harness.events.clone(),
+        blobs: harness.blobs.clone(),
+        extractor: harness.extractor.clone(),
+        reconcile: ReconcileConfig::new(threshold()),
+        retry: RetryPolicy::default(),
+        log_content,
+    };
+    let error = process(&harness.journal, Arc::new(processor), id)
+        .instrument(process::span(id))
         .with_subscriber(subscriber)
         .await
         .unwrap_err();

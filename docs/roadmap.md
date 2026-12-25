@@ -23,6 +23,10 @@ Built as one reviewable PR per day. Days 1 to 5 are done.
 - Stream snapshots, if streams grow long enough for folding to cost
 - An endpoint to re-drive a stuck document (a terminal failure, or an upload whose processing never started)
 - Authenticate reviewers; today `reviewer` is a label from the request body
+- Measure prompt injection: a set of SPECIMEN pages with hostile text, scored on a real model with and without the rule in the prompt (one page exists, and no model has been run on it)
+- Send a page to review when it contains text addressed to the model, whatever its confidence
+- Retention and erasure: deleting one document's events, file and Restate journal, which an append-only log makes a design question
+- Bring the interactive guide's eval figures up to four pages (it still describes three)
 - Scheduled evals against a GPU endpoint, and confidence from token log-probabilities
 - Let reviewers add a field the model missed
 - Invoice reconciliation rules (subtotal plus tax equals total), once invoices have a schema

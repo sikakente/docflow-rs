@@ -44,6 +44,7 @@ sequenceDiagram
 6. **Bytes before events.** An upload is written to object storage before `Uploaded` is appended, so an event never points at a missing file.
 7. **Every step is replay-safe.** The worker journals each step's result in Restate, and every append states the sequence it expects, so a replay never writes twice. See [ADR 0003](adr/0003-durable-workflow-engine.md).
 8. **Rules flag, they don't fail.** Reconciliation (line items sum to the total, the date isn't in the future, the currency is ISO 4217) marks fields for review with `FieldFlagged`. A broken rule doesn't fail the document; a person settles it.
+9. **Content stays with the document.** Text from a page, and messages that quote it, live in the event log, object storage and Restate's journal. Logs, traces and error messages sent to Restate describe what happened without it. What is and isn't protected is in the [threat model](threat-model.md).
 
 ## Review
 

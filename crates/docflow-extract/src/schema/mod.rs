@@ -210,17 +210,21 @@ pub fn user_prompt(hint: Option<DocumentKind>, schema: &Value) -> String {
 pub fn parse_page(
     content: &str,
     hint: Option<DocumentKind>,
-    model: String,
+    mut model: String,
 ) -> Result<Extraction, ExtractError> {
     let raw = || content.to_owned();
-    let page: ModelPage = serde_json::from_str(content).map_err(|error| {
-        let reason = error.to_string();
-        if error.is_data() {
-            ExtractError::SchemaViolation { reason, raw: raw() }
-        } else {
-            ExtractError::MalformedOutput { reason, raw: raw() }
-        }
-    })?;
+    let mut page: Value =
+        serde_json::from_str(content).map_err(|error| ExtractError::MalformedOutput {
+            reason: error.to_string(),
+            raw: raw(),
+        })?;
+    strip_nul(&mut page);
+    model.retain(|c| c != '\0');
+    let page: ModelPage =
+        serde_json::from_value(page).map_err(|error| ExtractError::SchemaViolation {
+            reason: error.to_string(),
+            raw: raw(),
+        })?;
     let violation = |Violation(reason)| ExtractError::SchemaViolation { reason, raw: raw() };
     let (kind, confidence, fields) = match page {
         ModelPage::Receipt { confidence, fields } => {
@@ -244,6 +248,18 @@ pub fn parse_page(
         fields: fields.map_err(violation)?,
         model,
     })
+}
+
+/// Removes NUL characters from every string. JSON allows them and Postgres
+/// doesn't, and nothing printed on a page is one, so no text is lost. Done
+/// before parsing, so messages that quote a value are clean too.
+fn strip_nul(value: &mut Value) {
+    match value {
+        Value::String(text) if text.contains('\0') => *text = text.replace('\0', ""),
+        Value::Array(items) => items.iter_mut().for_each(strip_nul),
+        Value::Object(fields) => fields.values_mut().for_each(strip_nul),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -327,5 +343,33 @@ mod tests {
             "m".into(),
         );
         assert!(matches!(result, Err(ExtractError::SchemaViolation { .. })));
+    }
+
+    const RECEIPT: &str =
+        include_str!("../../../../fixtures/model-outputs/specimen-receipt-001.json");
+
+    #[test]
+    fn nul_characters_from_the_model_are_dropped() {
+        let output = RECEIPT.replace("LANTERN STREET", "LANTERN\\u0000 STREET");
+        assert_ne!(output, RECEIPT);
+        let clean = parse_page(RECEIPT, None, "m".into()).unwrap();
+        assert_eq!(parse_page(&output, None, "m".into()).unwrap(), clean);
+
+        // Also in the reason for a rejected answer, which is recorded too.
+        let output = RECEIPT.replace("2026-12-19", "2026\\u0000-02-30");
+        let error = parse_page(&output, None, "m".into()).unwrap_err();
+        assert!(!error.to_string().contains('\0'), "{error:?}");
+    }
+
+    #[test]
+    fn a_number_too_large_to_store_is_a_violation() {
+        let digits = "9".repeat(400);
+        let output = RECEIPT.replace(r#""value": "2""#, &format!(r#""value": "{digits}""#));
+        assert_ne!(output, RECEIPT);
+        let result = parse_page(&output, None, "m".into());
+        assert!(
+            matches!(result, Err(ExtractError::SchemaViolation { .. })),
+            "{result:?}"
+        );
     }
 }

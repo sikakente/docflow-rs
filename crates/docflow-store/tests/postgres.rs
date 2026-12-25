@@ -6,7 +6,7 @@
 
 use chrono::Utc;
 use docflow_core::events::{DocumentEvent, ReviewDecision, Stage};
-use docflow_core::{Document, DocumentId};
+use docflow_core::{Document, DocumentId, FieldValue};
 use docflow_store::{EventStore, EventStoreError, PgEventStore};
 
 async fn store() -> PgEventStore {
@@ -157,4 +157,32 @@ async fn only_reviewed_documents_are_listed_and_only_once() {
     let ids = store.reviewed_documents().await.unwrap();
     assert_eq!(ids.iter().filter(|id| **id == reviewed).count(), 1);
     assert!(!ids.contains(&untouched));
+}
+
+/// Postgres refuses NUL in `jsonb`, and JSON has no infinity: it would be
+/// stored as `null` and never load again. Neither may look like an outage,
+/// because retrying an outage is right and retrying these is not.
+#[tokio::test]
+#[ignore = "needs Postgres (DATABASE_URL)"]
+async fn events_that_could_not_be_read_back_are_refused() {
+    let store = store().await;
+    let id = DocumentId::new();
+    store.append(id, 0, &[uploaded(id)]).await.unwrap();
+
+    for value in [
+        FieldValue::Text("a\0b".into()),
+        FieldValue::Number(f64::INFINITY),
+    ] {
+        let review = DocumentEvent::FieldReviewed {
+            field_name: "total".into(),
+            review: ReviewDecision::Corrected { value },
+            reviewer: "specimen".into(),
+        };
+        let error = store.append(id, 1, &[review]).await.unwrap_err();
+        assert!(
+            matches!(error, EventStoreError::Unstorable { .. }),
+            "{error:?}"
+        );
+    }
+    assert_eq!(store.load(id).await.unwrap().len(), 1);
 }

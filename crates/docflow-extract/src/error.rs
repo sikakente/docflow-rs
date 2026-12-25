@@ -52,8 +52,10 @@ pub enum ExtractError {
 
 impl ExtractError {
     pub(crate) fn http(status: u16, body: &str) -> Self {
-        let mut kept: String = body.chars().take(MAX_BODY_CHARS).collect();
-        if body.chars().nth(MAX_BODY_CHARS).is_some() {
+        // Without NUL characters, which the event log can't store.
+        let mut chars = body.chars().filter(|c| *c != '\0');
+        let mut kept: String = chars.by_ref().take(MAX_BODY_CHARS).collect();
+        if chars.next().is_some() {
             kept.push('…');
         }
         Self::Http { status, body: kept }

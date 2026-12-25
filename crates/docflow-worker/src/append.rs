@@ -53,12 +53,13 @@ pub async fn append_once(
     }
 }
 
-/// Backend outages are worth retrying; a corrupt stream is not.
+/// Backend outages are worth retrying; a corrupt stream or an event that can't
+/// be stored is not.
 pub(crate) fn store_error(error: &EventStoreError) -> StepError {
     match error {
         EventStoreError::Backend(_) => StepError::Transient(error.to_string()),
-        EventStoreError::Conflict { .. } | EventStoreError::Corrupt { .. } => {
-            StepError::Terminal(error.to_string())
-        }
+        EventStoreError::Conflict { .. }
+        | EventStoreError::Corrupt { .. }
+        | EventStoreError::Unstorable { .. } => StepError::Terminal(error.to_string()),
     }
 }

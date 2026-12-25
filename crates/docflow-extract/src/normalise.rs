@@ -49,11 +49,16 @@ pub fn date(value: &IsoDate, path: &str) -> Result<FieldValue, Violation> {
 }
 
 pub fn number(value: &Decimal, path: &str) -> Result<FieldValue, Violation> {
-    value
+    let number: f64 = value
         .0
         .parse()
-        .map(FieldValue::Number)
-        .map_err(|error| Violation::at(path, format!("`{}` is not a number: {error}", value.0)))
+        .map_err(|error| Violation::at(path, format!("`{}` is not a number: {error}", value.0)))?;
+    // Enough digits parse as infinity, which JSON stores as `null`, and then
+    // the document's events can never be read again.
+    if !number.is_finite() {
+        return Err(Violation::at(path, "the number is too large"));
+    }
+    Ok(FieldValue::Number(number))
 }
 
 /// Money in minor units of `currency`. With no currency known, the amount is

@@ -14,7 +14,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Json;
 use sqlx::{PgPool, Row};
 
-use crate::event_store::{EventStore, EventStoreError, event_type};
+use crate::event_store::{EventStore, EventStoreError, check_storable, event_type};
 
 /// Name of the unique constraint in the migration. A violation of it means a
 /// concurrent writer won the race for the same sequence number.
@@ -93,6 +93,7 @@ impl EventStore for PgEventStore {
         expected_sequence: u64,
         events: &[DocumentEvent],
     ) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        check_storable(events)?;
         let mut tx = self.pool.begin().await.map_err(backend)?;
 
         // Fail fast with an accurate `actual` in the common case. The unique

@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use docflow_core::DocumentId;
 use docflow_core::events::{DocumentEvent, RecordedEvent};
+use serde_json::Value;
 use thiserror::Error;
 
 use crate::BoxError;
@@ -25,6 +26,10 @@ pub enum EventStoreError {
         sequence: u64,
         reason: String,
     },
+    /// The event would not survive being stored, so nothing was written.
+    /// Trying again can't help.
+    #[error("the event can't be stored: {reason}")]
+    Unstorable { reason: String },
     #[error("event store unavailable: {0}")]
     Backend(#[source] BoxError),
 }
@@ -38,7 +43,9 @@ pub trait EventStore: Send + Sync {
     /// seen (`0` for a new stream). The first new event gets
     /// `expected_sequence + 1`. If the stream has moved on, nothing is written
     /// and [`EventStoreError::Conflict`] is returned. Appends are atomic: all
-    /// events are written or none are.
+    /// events are written or none are. An event that could not be read back is
+    /// refused with [`EventStoreError::Unstorable`], because the log can't be
+    /// repaired once it is in.
     async fn append(
         &self,
         document_id: DocumentId,
@@ -52,6 +59,30 @@ pub trait EventStore: Send + Sync {
 
     /// Checks the store is reachable, for readiness probes.
     async fn ping(&self) -> Result<(), EventStoreError>;
+}
+
+/// Refuses events that could not be stored and read back: Postgres rejects NUL
+/// characters in `jsonb`, and a number that isn't finite becomes `null`.
+pub(crate) fn check_storable(events: &[DocumentEvent]) -> Result<(), EventStoreError> {
+    let unstorable = |reason: String| EventStoreError::Unstorable { reason };
+    for event in events {
+        let payload = serde_json::to_value(event).map_err(|error| unstorable(error.to_string()))?;
+        if contains_nul(&payload) {
+            return Err(unstorable("text contains a NUL character".into()));
+        }
+        serde_json::from_value::<DocumentEvent>(payload)
+            .map_err(|error| unstorable(format!("it would not read back: {error}")))?;
+    }
+    Ok(())
+}
+
+fn contains_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(contains_nul),
+        Value::Object(fields) => fields.values().any(contains_nul),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
 }
 
 /// The `event` tag serde writes for a variant, stored in its own column so

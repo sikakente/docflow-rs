@@ -493,6 +493,11 @@ async fn invalid_reviews_are_refused_with_the_reason() {
         ),
         (
             "date",
+            serde_json::json!({"reviewer": "k", "decision": "rejected", "reason": "a\0b"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "date",
             serde_json::json!({"reviewer": "k", "decision": "maybe"}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),

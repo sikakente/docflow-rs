@@ -12,7 +12,7 @@ use docflow_core::DocumentId;
 use docflow_core::events::{DocumentEvent, RecordedEvent};
 
 use crate::blob::{BlobStore, BlobStoreError, ContentHash, PutOutcome};
-use crate::event_store::{EventStore, EventStoreError};
+use crate::event_store::{EventStore, EventStoreError, check_storable};
 
 #[derive(Debug, Default)]
 pub struct InMemoryEventStore {
@@ -27,6 +27,7 @@ impl EventStore for InMemoryEventStore {
         expected_sequence: u64,
         events: &[DocumentEvent],
     ) -> Result<Vec<RecordedEvent>, EventStoreError> {
+        check_storable(events)?;
         let mut streams = self.streams.lock().unwrap_or_else(PoisonError::into_inner);
         let stream = streams.entry(document_id).or_default();
         let actual = stream.len() as u64;

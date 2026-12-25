@@ -261,6 +261,10 @@ fn too_large(limit: usize) -> Problem {
 pub(crate) fn store_problem(err: &EventStoreError) -> Problem {
     match err {
         EventStoreError::Backend(_) => Problem::unavailable("the event store", err),
+        // Only text the client sent can get this far: a NUL character.
+        EventStoreError::Unstorable { .. } => {
+            Problem::new(StatusCode::UNPROCESSABLE_ENTITY, err.to_string())
+        }
         // A conflict on a fresh id, or an unreadable stream, is a bug or data
         // damage, not a client error.
         EventStoreError::Conflict { .. } | EventStoreError::Corrupt { .. } => {

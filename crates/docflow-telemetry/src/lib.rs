@@ -9,8 +9,8 @@
 //! is carried in a W3C `traceparent` header: [`trace_headers`] writes it and
 //! [`continue_trace`] picks it up.
 //!
-//! Only spans are exported, never log events. Logs may quote model output,
-//! which is document content, and traces often go to another system with other
+//! Only spans are exported, never log events. Logs can be told to quote
+//! model output, which is document content, and traces often go to another system with other
 //! people reading them. Span attributes hold ids, counts and model names.
 
 mod config;

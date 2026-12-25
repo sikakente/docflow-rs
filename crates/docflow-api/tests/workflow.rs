@@ -83,6 +83,7 @@ async fn start_worker(events: Arc<InMemoryEventStore>, blobs: Arc<InMemoryBlobSt
             initial_backoff: Duration::from_millis(200),
             max_backoff: Duration::from_secs(1),
         },
+        log_content: false,
     };
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

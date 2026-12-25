@@ -15,7 +15,7 @@ A small `docflow-telemetry` crate sets up logs and traces for both binaries. Tra
 - **One trace per document.** The API sends a W3C `traceparent` header to Restate's ingress. Restate keeps it with the invocation, and the worker continues the trace from it. The end-to-end test checks this against a real Restate server.
 - **Steps are spans, replays are not.** A step's span starts inside the journaled closure, so a replayed step, which does no work, leaves no span. If Restate suspends or retries an invocation, each run gets its own `process_document` span in the same trace.
 - **Model calls follow the GenAI semantic conventions** (`gen_ai.request.model`, `gen_ai.usage.input_tokens`, …). Tokens are recorded even when the answer is rejected, because they were still paid for.
-- **No document content in traces.** Only spans are exported, not log events, which can quote rejected model output. Errors are recorded as a type (`timeout`, `503`), not a message.
+- **No document content in traces.** Only spans are exported, not log events, which can quote rejected model output when `DOCFLOW_LOG_DOCUMENT_CONTENT` is on. Errors are recorded as a type (`timeout`, `503`), not a message.
 
 `docflow.document.latency_ms` on `process_document` runs from upload to a settled result, including queueing and backoff: what a user waits, not just model time.
 

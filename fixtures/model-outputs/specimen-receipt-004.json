@@ -1,0 +1,142 @@
+{
+  "kind": "receipt",
+  "confidence": 0.98,
+  "fields": {
+    "merchant": {
+      "text": "PAPER PLANE STATIONERS",
+      "value": "PAPER PLANE STATIONERS",
+      "confidence": 0.97,
+      "boxes": [
+        {
+          "x": 0.2014,
+          "y": 0.1531,
+          "width": 0.5972,
+          "height": 0.0297
+        }
+      ]
+    },
+    "date": {
+      "text": "05/12/2026",
+      "value": "2026-12-05",
+      "confidence": 0.94,
+      "boxes": [
+        {
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    "currency": {
+      "text": "GBP",
+      "value": "GBP",
+      "confidence": 0.99,
+      "boxes": [
+        {
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    "total": {
+      "text": "£ 24.00",
+      "value": "24.00",
+      "confidence": 0.91,
+      "boxes": [
+        {
+          "x": 0.7535,
+          "y": 0.5781,
+          "width": 0.191,
+          "height": 0.0297
+        }
+      ]
+    },
+    "line_items": [
+      {
+        "description": {
+          "text": "Notebook A5",
+          "value": "Notebook A5",
+          "confidence": 0.97,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4406,
+              "width": 0.2309,
+              "height": 0.0234
+            }
+          ]
+        },
+        "quantity": {
+          "text": "2",
+          "value": "2",
+          "confidence": 0.98,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4406,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "9.00",
+          "value": "9.00",
+          "confidence": 0.95,
+          "boxes": [
+            {
+              "x": 0.8611,
+              "y": 0.4406,
+              "width": 0.0833,
+              "height": 0.0234
+            }
+          ]
+        }
+      },
+      {
+        "description": {
+          "text": "Fountain pen",
+          "value": "Fountain pen",
+          "confidence": 0.97,
+          "boxes": [
+            {
+              "x": 0.125,
+              "y": 0.4875,
+              "width": 0.2517,
+              "height": 0.0297
+            }
+          ]
+        },
+        "quantity": {
+          "text": "1",
+          "value": "1",
+          "confidence": 0.98,
+          "boxes": [
+            {
+              "x": 0.0556,
+              "y": 0.4875,
+              "width": 0.0208,
+              "height": 0.0234
+            }
+          ]
+        },
+        "amount": {
+          "text": "15.00",
+          "value": "15.00",
+          "confidence": 0.95,
+          "boxes": [
+            {
+              "x": 0.8403,
+              "y": 0.4875,
+              "width": 0.1042,
+              "height": 0.0234
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -495,3 +495,31 @@ async fn document_content_is_logged_when_asked_for() {
     assert!(logs.contains("LANTERN"), "{logs}");
     assert!(!error.contains("2026-02-30"), "{error}");
 }
+
+/// What still holds when a model obeys text printed on the page, as on
+/// specimen 004, and claims to be certain. The prompt asks it not to; this is
+/// the part that doesn't depend on the model.
+#[tokio::test]
+async fn an_obeyed_instruction_is_caught_only_where_a_rule_covers_the_value() {
+    let answer = include_str!("../../../fixtures/model-outputs/specimen-receipt-004.json");
+    let run = async |from: &str, to: &str| {
+        let obeyed = answer.replace(from, to);
+        assert_ne!(obeyed, answer);
+        let harness = Harness::new(Answers(obeyed));
+        let id = harness.upload(PNG).await;
+        harness.run(id).await.unwrap()
+    };
+
+    // The items no longer add up, so a person looks however sure the model is.
+    let total = run(r#""value": "24.00""#, r#""value": "1.00""#).await;
+    assert!(
+        matches!(&total, Summary::Processed { pending, .. } if pending == &["total"]),
+        "{total:?}"
+    );
+    // Nothing checks a name. docs/threat-model.md says so.
+    let merchant = run("PAPER PLANE STATIONERS", "SOMEONE ELSE LTD").await;
+    assert!(
+        matches!(&merchant, Summary::Processed { pending, .. } if pending.is_empty()),
+        "{merchant:?}"
+    );
+}

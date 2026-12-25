@@ -113,14 +113,14 @@ mod tests {
 
         let report = evaluate(&extractor, &cases, "fixtures/receipts", 0.95).await;
 
-        // 13 + 16 + 13 labelled values. Three are misread (total, a
+        // 13 + 16 + 13 + 10 labelled values. Three are misread (total, a
         // description, a date) and one line item (three values) is skipped.
         let counts = report.overall.counts;
-        assert_eq!(counts.labelled(), 42);
-        assert_eq!((counts.correct, counts.wrong), (36, 3));
+        assert_eq!(counts.labelled(), 52);
+        assert_eq!((counts.correct, counts.wrong), (46, 3));
         assert_eq!((counts.missing, counts.spurious), (3, 0));
         assert_eq!(report.kind_accuracy, Some(1.0));
-        assert_eq!(report.document_accuracy, Some(1.0 / 3.0));
+        assert_eq!(report.document_accuracy, Some(2.0 / 4.0));
         // The misread date has confidence 0.91, so 0.9 lets it through.
         let at_090 = &report.calibration.thresholds[5];
         assert_eq!(at_090.wrong_approved, 1);
@@ -140,7 +140,7 @@ mod tests {
         let report = evaluate(&extractor, &cases, "fixtures/receipts", 0.95).await;
 
         assert_eq!(report.failed.len(), 1);
-        assert_eq!(report.overall.counts.labelled(), 42);
+        assert_eq!(report.overall.counts.labelled(), 52);
         assert_eq!(report.overall.counts.missing, 3 + 13);
     }
 }

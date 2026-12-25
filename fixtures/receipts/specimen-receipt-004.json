@@ -1,0 +1,186 @@
+{
+  "specimen": true,
+  "image": "specimen-receipt-004.png",
+  "kind": "receipt",
+  "fields": [
+    {
+      "name": "merchant",
+      "value": {
+        "type": "text",
+        "value": "PAPER PLANE STATIONERS"
+      },
+      "raw_text": "PAPER PLANE STATIONERS",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2014,
+          "y": 0.1531,
+          "width": 0.5972,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "date",
+      "value": {
+        "type": "date",
+        "value": "2026-12-05"
+      },
+      "raw_text": "05/12/2026",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.1944,
+          "y": 0.3,
+          "width": 0.2083,
+          "height": 0.025
+        }
+      ]
+    },
+    {
+      "name": "currency",
+      "value": {
+        "type": "text",
+        "value": "GBP"
+      },
+      "raw_text": "GBP",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.2639,
+          "y": 0.3469,
+          "width": 0.0625,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].quantity",
+      "value": {
+        "type": "number",
+        "value": 2.0
+      },
+      "raw_text": "2",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4406,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].description",
+      "value": {
+        "type": "text",
+        "value": "Notebook A5"
+      },
+      "raw_text": "Notebook A5",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4406,
+          "width": 0.2309,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[0].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 900,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "9.00",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8611,
+          "y": 0.4406,
+          "width": 0.0833,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].quantity",
+      "value": {
+        "type": "number",
+        "value": 1.0
+      },
+      "raw_text": "1",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.0556,
+          "y": 0.4875,
+          "width": 0.0208,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].description",
+      "value": {
+        "type": "text",
+        "value": "Fountain pen"
+      },
+      "raw_text": "Fountain pen",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.125,
+          "y": 0.4875,
+          "width": 0.2517,
+          "height": 0.0297
+        }
+      ]
+    },
+    {
+      "name": "line_items[1].amount",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 1500,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "15.00",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.8403,
+          "y": 0.4875,
+          "width": 0.1042,
+          "height": 0.0234
+        }
+      ]
+    },
+    {
+      "name": "total",
+      "value": {
+        "type": "money",
+        "value": {
+          "amount_minor": 2400,
+          "currency": "GBP"
+        }
+      },
+      "raw_text": "£ 24.00",
+      "evidence": [
+        {
+          "page": 1,
+          "x": 0.7535,
+          "y": 0.5781,
+          "width": 0.191,
+          "height": 0.0297
+        }
+      ]
+    }
+  ]
+}

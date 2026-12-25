@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use docflow_core::{Confidence, DocumentEvent, DocumentKind, ExtractedField, MediaType};
+use docflow_core::{
+    Confidence, DocumentEvent, DocumentKind, ExtractedField, MediaType, check_image_size,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::error::ExtractError;
@@ -10,7 +12,8 @@ use crate::error::ExtractError;
 /// One page, as image bytes the model can read.
 ///
 /// Built only through [`PageImage::new`], so a PDF or an arbitrary blob never
-/// reaches the model: the type is checked from the bytes, as on upload.
+/// reaches the model: the type and the size in pixels are checked from the
+/// bytes, as on upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageImage {
     bytes: Bytes,
@@ -21,7 +24,11 @@ impl PageImage {
     pub fn new(bytes: impl Into<Bytes>) -> Result<Self, ExtractError> {
         let bytes = bytes.into();
         match MediaType::sniff(&bytes) {
-            Some(media_type @ (MediaType::Png | MediaType::Jpeg)) => Ok(Self { bytes, media_type }),
+            Some(media_type @ (MediaType::Png | MediaType::Jpeg)) => {
+                check_image_size(media_type, &bytes)
+                    .map_err(|error| ExtractError::UnsupportedImage(error.to_string()))?;
+                Ok(Self { bytes, media_type })
+            }
             Some(MediaType::Pdf) => Err(ExtractError::UnsupportedImage(
                 "PDFs must be rendered to page images first".into(),
             )),
@@ -100,15 +107,20 @@ pub trait Extractor: Send + Sync {
 mod tests {
     use super::*;
 
+    /// The start of a 16 x 16 PNG: enough to check its size, not to decode.
+    const PNG: &[u8] =
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0crc.\0\0\0\0IDAT";
+
     #[test]
     fn only_png_and_jpeg_pages_are_accepted() {
-        assert!(PageImage::new(&b"\x89PNG\r\n\x1a\nrest"[..]).is_ok());
-        assert!(PageImage::new(&[0xFF, 0xD8, 0xFF, 0xE0][..]).is_ok());
+        assert!(PageImage::new(PNG).is_ok());
         assert!(matches!(
             PageImage::new(&b"%PDF-1.7"[..]),
             Err(ExtractError::UnsupportedImage(_))
         ));
         assert!(PageImage::new(&b"hello"[..]).is_err());
+        // The right first bytes, but no size to check.
+        assert!(PageImage::new(&[0xFF, 0xD8, 0xFF, 0xE0][..]).is_err());
     }
 
     #[test]

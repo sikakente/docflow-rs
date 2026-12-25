@@ -27,7 +27,8 @@ use restate_sdk::prelude::{Endpoint, HttpServer};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN receipt for the workflow test";
+/// The start of a 16 x 16 PNG: enough to check its size, not to decode.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0crc.\0\0\0\0IDATSPECIMEN receipt for the workflow test";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN, which the extractor can't read";
 
 fn env(key: &str) -> String {
@@ -82,6 +83,7 @@ async fn start_worker(events: Arc<InMemoryEventStore>, blobs: Arc<InMemoryBlobSt
             initial_backoff: Duration::from_millis(200),
             max_backoff: Duration::from_secs(1),
         },
+        log_content: false,
     };
     let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();

@@ -64,6 +64,9 @@ pub struct Processor {
     pub extractor: Arc<dyn Extractor>,
     pub reconcile: ReconcileConfig,
     pub retry: RetryPolicy,
+    /// Whether rejected model output may be logged. It is document content, so
+    /// this is for debugging a prompt on documents that aren't private.
+    pub log_content: bool,
 }
 
 /// How an invocation ended, returned to whoever called it.
@@ -96,22 +99,29 @@ struct Loaded {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Failure {
     stage: Stage,
+    /// May quote the page, so it goes in the document's log and nowhere else.
     reason: String,
+    /// The reason without document content, for logs and Restate. Defaulted so
+    /// that failures journaled before it existed still replay.
+    #[serde(default = "undescribed")]
+    summary: String,
     retryable: bool,
 }
 
-impl From<&ExtractError> for Failure {
-    fn from(error: &ExtractError) -> Self {
-        if let ExtractError::MalformedOutput { raw, .. }
-        | ExtractError::SchemaViolation { raw, .. } = error
-        {
-            // The raw output is kept out of the event log but is what a
-            // person debugging the prompt needs.
-            tracing::warn!(%error, raw, "model output rejected");
+fn undescribed() -> String {
+    "processing failed".into()
+}
+
+impl Failure {
+    fn new(error: &ExtractError, log_content: bool) -> Self {
+        if log_content {
+            let raw = error.raw_output().unwrap_or_default();
+            tracing::warn!(%error, raw, "extraction failed (logging document content)");
         }
         Self {
             stage: Stage::Extraction,
             reason: error.to_string(),
+            summary: error.without_content(),
             retryable: error.is_retryable(),
         }
     }
@@ -194,14 +204,15 @@ pub async fn process(
         };
 
         let gave_up = !failure.retryable || attempt == max_attempts;
-        let reason = if failure.retryable && gave_up {
-            format!("{} (gave up after {attempt} attempts)", failure.reason)
+        let suffix = if failure.retryable && gave_up {
+            format!(" (gave up after {attempt} attempts)")
         } else {
-            failure.reason
+            String::new()
         };
+        let summary = failure.summary + &suffix;
         let event = DocumentEvent::ProcessingFailed {
             stage: failure.stage,
-            reason: reason.clone(),
+            reason: failure.reason + &suffix,
             // Once retries stop, a retry can no longer happen on its own, and
             // the status should say so.
             retryable: !gave_up,
@@ -212,11 +223,12 @@ pub async fn process(
                 append_once(p.events.as_ref(), document_id, sequence, &[event]).await
             })
             .await?;
-        tracing::warn!(%document_id, attempt, gave_up, %reason, "processing attempt failed");
+        tracing::warn!(%document_id, attempt, gave_up, reason = %summary, "processing attempt failed");
         if gave_up {
             record_error(&Span::current(), "gave_up");
             record_settled(&loaded, attempt);
-            return Err(StepError::Terminal(reason));
+            // Restate keeps this message, and its SDK logs it.
+            return Err(StepError::Terminal(summary));
         }
         journal.sleep(processor.retry.backoff(attempt)).await?;
     }
@@ -298,6 +310,7 @@ async fn extract(processor: &Processor, sha256: &str) -> Result<Attempt, StepErr
     let missing = |reason: String| Attempt::Failed {
         failure: Failure {
             stage: Stage::Ingest,
+            summary: reason.clone(),
             reason,
             retryable: false,
         },
@@ -313,16 +326,14 @@ async fn extract(processor: &Processor, sha256: &str) -> Result<Attempt, StepErr
     let Some(bytes) = bytes else {
         return Ok(missing(format!("the stored file {sha256} is missing")));
     };
-    let attempt = match PageImage::new(bytes) {
-        Ok(page) => match processor.extractor.extract(&page, None).await {
-            Ok(extraction) => Attempt::Extracted { extraction },
-            Err(error) => Attempt::Failed {
-                failure: Failure::from(&error),
-            },
-        },
-        Err(error) => Attempt::Failed {
-            failure: Failure::from(&error),
-        },
+    let result = match PageImage::new(bytes) {
+        Ok(page) => processor.extractor.extract(&page, None).await,
+        Err(error) => Err(error),
     };
-    Ok(attempt)
+    Ok(match result {
+        Ok(extraction) => Attempt::Extracted { extraction },
+        Err(error) => Attempt::Failed {
+            failure: Failure::new(&error, processor.log_content),
+        },
+    })
 }

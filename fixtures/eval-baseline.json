@@ -1,8 +1,8 @@
 {
   "dataset": "fixtures/receipts",
   "model": "replay",
-  "cases": 3,
-  "labelled": 42,
-  "correct": 36,
+  "cases": 4,
+  "labelled": 52,
+  "correct": 46,
   "spurious": 0
 }

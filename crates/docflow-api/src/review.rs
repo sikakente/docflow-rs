@@ -86,7 +86,8 @@ pub async fn review(
     folded
         .apply(&event)
         .map_err(|error| Problem::internal(&error))?;
-    tracing::info!(document_id = %id, field = %field_name, %reviewer, "field reviewed");
+    // Not the field's name: on a form, that is text from the page.
+    tracing::info!(document_id = %id, %reviewer, "field reviewed");
     Ok(Json(DocumentView::new(folded, &state)))
 }
 

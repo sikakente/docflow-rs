@@ -21,7 +21,8 @@ use tower::ServiceExt;
 use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
+/// The start of a 16 x 16 PNG: enough to check its size, not to decode.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0crc.\0\0\0\0IDATSPECIMEN not a real image";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN not a real document";
 const BOUNDARY: &str = "docflow-test-boundary";
 
@@ -320,6 +321,25 @@ async fn oversized_uploads_are_rejected() {
 }
 
 #[tokio::test]
+async fn images_that_decode_too_large_are_rejected_before_they_are_stored() {
+    let harness = Harness::new();
+    // The width in the header, 16, becomes 65,552.
+    let mut wide = PNG.to_vec();
+    wide[17] = 1;
+    let reply = send(harness.app(), upload_request("file", None, &wide)).await;
+    assert_problem(&reply, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply.body["detail"].as_str().unwrap().contains("65552"),
+        "{}",
+        reply.body
+    );
+
+    let cut_off = send(harness.app(), upload_request("file", None, &PNG[..20])).await;
+    assert_problem(&cut_off, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(harness.blobs.len(), 0);
+}
+
+#[tokio::test]
 async fn malformed_uploads_are_client_errors() {
     let harness = Harness::new();
     let no_file = send(harness.app(), upload_request("attachment", None, PNG)).await;
@@ -469,6 +489,11 @@ async fn invalid_reviews_are_refused_with_the_reason() {
         (
             "date",
             serde_json::json!({"reviewer": "", "decision": "confirmed"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            "date",
+            serde_json::json!({"reviewer": "k", "decision": "rejected", "reason": "a\0b"}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (

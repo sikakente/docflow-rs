@@ -67,6 +67,8 @@ pub async fn upload(
         return Err(too_large(state.max_upload_bytes));
     }
     let media_type = check_media_type(&upload)?;
+    docflow_core::check_image_size(media_type, &upload.bytes)
+        .map_err(|error| Problem::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))?;
 
     let hash = ContentHash::of(&upload.bytes);
     let size_bytes = upload.bytes.len() as u64;
@@ -259,6 +261,10 @@ fn too_large(limit: usize) -> Problem {
 pub(crate) fn store_problem(err: &EventStoreError) -> Problem {
     match err {
         EventStoreError::Backend(_) => Problem::unavailable("the event store", err),
+        // Only text the client sent can get this far: a NUL character.
+        EventStoreError::Unstorable { .. } => {
+            Problem::new(StatusCode::UNPROCESSABLE_ENTITY, err.to_string())
+        }
         // A conflict on a fresh id, or an unreadable stream, is a bug or data
         // damage, not a client error.
         EventStoreError::Conflict { .. } | EventStoreError::Corrupt { .. } => {

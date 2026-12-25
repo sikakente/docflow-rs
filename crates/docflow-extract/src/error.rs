@@ -52,8 +52,10 @@ pub enum ExtractError {
 
 impl ExtractError {
     pub(crate) fn http(status: u16, body: &str) -> Self {
-        let mut kept: String = body.chars().take(MAX_BODY_CHARS).collect();
-        if body.chars().nth(MAX_BODY_CHARS).is_some() {
+        // Without NUL characters, which the event log can't store.
+        let mut chars = body.chars().filter(|c| *c != '\0');
+        let mut kept: String = chars.by_ref().take(MAX_BODY_CHARS).collect();
+        if chars.next().is_some() {
             kept.push('…');
         }
         Self::Http { status, body: kept }
@@ -92,6 +94,32 @@ impl ExtractError {
         }
     }
 
+    /// What happened, without anything that may have come from the page: a
+    /// rejected value, or an error body that echoes the request. For logs and
+    /// other places read by people who may not see documents. The full message
+    /// (`Display`) belongs in the document's own log.
+    #[must_use]
+    pub fn without_content(&self) -> String {
+        match self {
+            Self::MalformedOutput { .. } => "model output is malformed".into(),
+            Self::SchemaViolation { .. } => "model output violates the schema".into(),
+            Self::Http { status, .. } => format!("model server returned HTTP {status}"),
+            Self::UnsupportedKind(_)
+            | Self::UnsupportedImage(_)
+            | Self::Timeout(_)
+            | Self::Unavailable(_) => self.to_string(),
+        }
+    }
+
+    /// The model's rejected output, if there was any. Document content.
+    #[must_use]
+    pub fn raw_output(&self) -> Option<&str> {
+        match self {
+            Self::MalformedOutput { raw, .. } | Self::SchemaViolation { raw, .. } => Some(raw),
+            _ => None,
+        }
+    }
+
     /// The event that records this failure in the document's log.
     #[must_use]
     pub fn to_event(&self) -> DocumentEvent {
@@ -127,6 +155,17 @@ mod tests {
             unreachable!()
         };
         assert_eq!(body.chars().count(), MAX_BODY_CHARS + 1);
+    }
+
+    #[test]
+    fn error_bodies_are_kept_for_the_event_log_but_not_for_logs() {
+        let error = ExtractError::http(400, "bad\0 page: LANTERN STREET BAKERY");
+        assert!(
+            error
+                .to_string()
+                .ends_with("bad page: LANTERN STREET BAKERY")
+        );
+        assert_eq!(error.without_content(), "model server returned HTTP 400");
     }
 
     #[test]

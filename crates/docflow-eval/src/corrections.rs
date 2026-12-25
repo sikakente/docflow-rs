@@ -130,7 +130,9 @@ mod tests {
     use crate::label::load_dir;
     use crate::score::{Outcome, score};
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN";
+    /// The start of a 16 x 16 PNG: enough to check its size, not to decode.
+    const PNG: &[u8] =
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0crc.\0\0\0\0IDATSPECIMEN";
 
     fn field(name: &str, value: &str) -> ExtractedField {
         ExtractedField {

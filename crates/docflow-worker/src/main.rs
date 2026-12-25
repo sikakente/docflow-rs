@@ -15,6 +15,10 @@ async fn main() -> anyhow::Result<()> {
     let vlm = VlmConfig::from_env()?;
     tracing::debug!(?config, ?vlm, "configuration loaded");
 
+    if config.log_content {
+        tracing::warn!("DOCFLOW_LOG_DOCUMENT_CONTENT is on: logs will hold document content");
+    }
+
     let events = PgEventStore::connect(&config.database_url)
         .await
         .context("failed to connect to Postgres (DATABASE_URL)")?;
@@ -31,6 +35,7 @@ async fn main() -> anyhow::Result<()> {
         extractor: Arc::new(VlmExtractor::new(vlm)?),
         reconcile: config.reconcile,
         retry: config.retry,
+        log_content: config.log_content,
     };
     let endpoint = Endpoint::builder()
         .bind(DocumentProcessor::new(processor))

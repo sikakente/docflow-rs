@@ -116,7 +116,10 @@ mod tests {
     }
 
     fn png(tail: &[u8]) -> PageImage {
-        PageImage::new([&b"\x89PNG\r\n\x1a\n"[..], tail].concat()).unwrap()
+        // The start of a 16 x 16 PNG. Nothing here decodes it.
+        let start =
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x10\0\0\0\x10\x08\x02\0\0\0crc.\0\0\0\0IDAT";
+        PageImage::new([&start[..], tail].concat()).unwrap()
     }
 
     #[tokio::test]

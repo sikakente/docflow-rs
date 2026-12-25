@@ -44,7 +44,7 @@ flowchart LR
 
 New here? The [interactive guide](docs/guide) walks through the system, the code and the setup, with no Rust needed to start.
 
-More detail in [docs/architecture.md](docs/architecture.md). Design decisions are recorded in [docs/adr](docs/adr).
+More detail in [docs/architecture.md](docs/architecture.md), and what can go wrong with hostile or private documents in the [threat model](docs/threat-model.md). Design decisions are recorded in [docs/adr](docs/adr).
 
 ## Workspace
 
@@ -90,6 +90,8 @@ curl -X POST localhost:8080/documents/<id>/fields/total/review \
 ```
 
 Restate's UI at http://localhost:9070 shows each invocation, its journaled steps and any retries.
+
+Images may be up to 40 megapixels and 10,000 pixels a side. Logs leave out document content: to see the model output behind a rejected page, set `DOCFLOW_LOG_DOCUMENT_CONTENT=true` on the worker, and only for documents that aren't private.
 
 Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json`.
 

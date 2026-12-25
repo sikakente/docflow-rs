@@ -23,6 +23,8 @@ pub struct WorkerConfig {
     pub s3_bucket: String,
     pub reconcile: ReconcileConfig,
     pub retry: RetryPolicy,
+    /// `DOCFLOW_LOG_DOCUMENT_CONTENT`. Off unless asked for.
+    pub log_content: bool,
 }
 
 impl WorkerConfig {
@@ -62,6 +64,7 @@ impl WorkerConfig {
             s3_bucket: required("S3_BUCKET")?,
             reconcile,
             retry,
+            log_content: setting(&lookup, "DOCFLOW_LOG_DOCUMENT_CONTENT", "false")?,
         })
     }
 }
@@ -88,6 +91,7 @@ impl fmt::Debug for WorkerConfig {
             .field("s3_bucket", &self.s3_bucket)
             .field("reconcile", &self.reconcile)
             .field("retry", &self.retry)
+            .field("log_content", &self.log_content)
             .finish()
     }
 }
@@ -121,6 +125,7 @@ mod tests {
         assert_eq!(config.retry.max_attempts, 3);
         assert_eq!(config.reconcile.total_tolerance_minor, 2);
         assert!(!format!("{config:?}").contains("secret"));
+        assert!(!config.log_content);
     }
 
     #[test]
@@ -130,6 +135,7 @@ mod tests {
             ("DOCFLOW_MAX_ATTEMPTS", "many"),
             ("DOCFLOW_AUTO_APPROVE_CONFIDENCE", "2"),
             ("DOCFLOW_WORKER_BIND_ADDR", "nowhere"),
+            ("DOCFLOW_LOG_DOCUMENT_CONTENT", "maybe"),
         ] {
             assert!(
                 with(&[(key, value)]).is_err(),

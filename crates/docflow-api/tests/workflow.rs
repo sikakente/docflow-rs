@@ -13,6 +13,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use chrono::NaiveDate;
+use docflow_api::limits::Limits;
 use docflow_api::processing::RestateIngress;
 use docflow_api::{AppState, app};
 use docflow_core::events::{DocumentEvent, Stage};
@@ -165,6 +166,7 @@ async fn upload_process_and_review_through_restate() {
         processing: Arc::new(RestateIngress::new(&env("RESTATE_INGRESS_URL")).unwrap()),
         max_upload_bytes: 1024 * 1024,
         auto_approve: Confidence::new(0.9).unwrap(),
+        limits: Limits::new(4, Duration::from_secs(30), Duration::from_secs(30)),
     });
 
     // A receipt: one failed attempt, a retry, then a flag for review.

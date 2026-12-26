@@ -1,6 +1,7 @@
 //! `POST /documents` and `GET /documents/{id}`.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::multipart::{Multipart, MultipartRejection};
@@ -14,6 +15,7 @@ use docflow_core::state::FieldState;
 use docflow_core::{Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, MediaType};
 use docflow_store::{ContentHash, EventStoreError, PutOutcome};
 use serde::Serialize;
+use tokio::time::timeout;
 
 use crate::problem::Problem;
 use crate::processing::StartError;
@@ -62,7 +64,9 @@ pub async fn upload(
     let multipart = multipart.map_err(|rejection| {
         Problem::new(rejection.status(), "expected a multipart/form-data body")
     })?;
-    let upload = read_file_part(multipart).await?;
+    let upload = timeout(state.limits.upload_timeout, read_file_part(multipart))
+        .await
+        .map_err(|_| too_slow(state.limits.upload_timeout))??;
     if upload.bytes.len() > state.max_upload_bytes {
         return Err(too_large(state.max_upload_bytes));
     }
@@ -74,10 +78,11 @@ pub async fn upload(
     // object that doesn't exist. If the append below fails, the object is left
     // without an event, which is harmless because the next upload of the same
     // bytes reuses it.
+    let put = state.blobs.put(hash, upload.bytes, media_type.as_mime());
     let outcome = state
-        .blobs
-        .put(hash, upload.bytes, media_type.as_mime())
-        .await
+        .limits
+        .step("object storage", put)
+        .await?
         .map_err(|err| Problem::unavailable("object storage", &err))?;
 
     let id = DocumentId::new();
@@ -93,9 +98,9 @@ pub async fn upload(
         },
     };
     state
-        .events
-        .append(id, 0, &[uploaded])
-        .await
+        .limits
+        .step("the event store", state.events.append(id, 0, &[uploaded]))
+        .await?
         .map_err(|err| store_problem(&err))?;
     tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
 
@@ -166,13 +171,18 @@ pub(crate) async fn load(state: &AppState, id: DocumentId) -> Result<DocumentSta
 /// than answer 202 for a document that will sit at `received` forever, the
 /// failure is appended to its log and the client gets a 503 naming the id.
 async fn not_started(state: &AppState, id: DocumentId, error: &StartError) -> Problem {
-    let failed = DocumentEvent::ProcessingFailed {
+    let failed = [DocumentEvent::ProcessingFailed {
         stage: Stage::Ingest,
         reason: error.to_string(),
         retryable: true,
-    };
-    if let Err(append) = state.events.append(id, 1, &[failed]).await {
-        tracing::error!(document_id = %id, error = %append, "could not record the failure to start");
+    }];
+    let append = state.events.append(id, 1, &failed);
+    match state.limits.step("the event store", append).await {
+        // Out of time, which `step` has logged.
+        Ok(Ok(_)) | Err(_) => {}
+        Ok(Err(append)) => {
+            tracing::error!(document_id = %id, error = %append, "could not record the failure to start");
+        }
     }
     tracing::error!(document_id = %id, %error, "processing not started");
     Problem::new(
@@ -247,6 +257,13 @@ fn multipart_problem(err: &axum::extract::multipart::MultipartError) -> Problem 
             format!("malformed multipart body: {}", err.body_text()),
         )
     }
+}
+
+fn too_slow(limit: Duration) -> Problem {
+    Problem::new(
+        StatusCode::REQUEST_TIMEOUT,
+        format!("the file didn't arrive within {} s", limit.as_secs()),
+    )
 }
 
 fn too_large(limit: usize) -> Problem {

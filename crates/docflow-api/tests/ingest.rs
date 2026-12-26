@@ -3,10 +3,12 @@
 //! Ignored by default; CI runs it in the integration job.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use docflow_api::limits::Limits;
 use docflow_api::processing::{Processing, StartError};
 use docflow_api::{AppState, app};
 use docflow_core::{Confidence, DocumentId};
@@ -35,6 +37,7 @@ async fn state() -> AppState {
     blobs.create_bucket_if_missing().await.unwrap();
 
     AppState {
+        limits: Limits::new(4, Duration::from_secs(30), Duration::from_secs(30)),
         events: Arc::new(events),
         blobs: Arc::new(blobs),
         processing: Arc::new(Accepting),

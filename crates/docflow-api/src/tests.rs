@@ -1,6 +1,7 @@
 //! Handler tests, driven in-process against in-memory stores.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -18,9 +19,11 @@ use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
 use tower::ServiceExt;
 
+use crate::limits::Limits;
 use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
 
+mod limits;
 mod request_ids;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
@@ -146,13 +149,23 @@ fn app_full(
     max_upload_bytes: usize,
     processing: Arc<dyn Processing>,
 ) -> Router {
-    app(AppState {
+    app(state(events, blobs, max_upload_bytes, processing))
+}
+
+fn state(
+    events: Arc<dyn EventStore>,
+    blobs: Arc<dyn BlobStore>,
+    max_upload_bytes: usize,
+    processing: Arc<dyn Processing>,
+) -> AppState {
+    AppState {
         events,
         blobs,
         processing,
         max_upload_bytes,
         auto_approve: Confidence::new(0.9).unwrap(),
-    })
+        limits: Limits::new(4, Duration::from_secs(5), Duration::from_secs(5)),
+    }
 }
 
 struct Reply {

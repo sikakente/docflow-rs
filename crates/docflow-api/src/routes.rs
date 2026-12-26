@@ -2,13 +2,14 @@
 
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{Method, StatusCode, Uri};
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
 use crate::problem::Problem;
 use crate::state::AppState;
-use crate::{documents, review};
+use crate::{documents, limits, review};
 
 /// Room for multipart boundaries and part headers on top of the file itself,
 /// so a file exactly at the limit is still accepted.
@@ -42,9 +43,13 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(readyz))
         .route("/documents/{id}", get(documents::get))
         .route("/documents/{id}/fields/{name}/review", post(review::review))
+        // Applies to the routes above. Uploads have limits of their own.
+        .route_layer(from_fn_with_state(state.clone(), limits::deadline))
         .route(
             "/documents",
-            post(documents::upload).layer(DefaultBodyLimit::max(body_limit)),
+            post(documents::upload)
+                .layer(DefaultBodyLimit::max(body_limit))
+                .layer(from_fn_with_state(state.clone(), limits::admit_upload)),
         )
         .fallback(no_route)
         .method_not_allowed_fallback(no_method)

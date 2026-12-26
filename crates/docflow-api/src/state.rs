@@ -5,6 +5,7 @@ use std::sync::Arc;
 use docflow_core::Confidence;
 use docflow_store::{BlobStore, EventStore};
 
+use crate::limits::Limits;
 use crate::processing::Processing;
 
 /// What handlers need. Stores are trait objects so tests swap in in-memory
@@ -17,4 +18,5 @@ pub struct AppState {
     pub processing: Arc<dyn Processing>,
     pub max_upload_bytes: usize,
     pub auto_approve: Confidence,
+    pub limits: Limits,
 }

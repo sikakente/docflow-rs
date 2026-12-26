@@ -3,6 +3,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use docflow_api::AppState;
 use docflow_api::config::Config;
+use docflow_api::limits::Limits;
 use docflow_api::processing::RestateIngress;
 use docflow_store::{PgEventStore, S3BlobStore};
 
@@ -30,6 +31,11 @@ async fn main() -> anyhow::Result<()> {
         processing: Arc::new(RestateIngress::new(&config.restate_ingress_url)?),
         max_upload_bytes: config.max_upload_bytes,
         auto_approve: config.auto_approve,
+        limits: Limits::new(
+            config.max_concurrent_uploads,
+            config.upload_timeout,
+            config.request_timeout,
+        ),
     };
 
     let listener = tokio::net::TcpListener::bind(config.bind_addr)

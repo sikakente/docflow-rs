@@ -6,14 +6,14 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::multipart::{Multipart, MultipartRejection};
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use chrono::Utc;
 use docflow_core::events::{DocumentEvent, Stage};
 use docflow_core::state::FieldState;
 use docflow_core::{Document, DocumentId, DocumentKind, DocumentState, DocumentStatus, MediaType};
-use docflow_store::{ContentHash, EventStoreError, PutOutcome};
+use docflow_store::{Claim, ContentHash, EventStoreError, PutOutcome, UploadKey};
 use serde::Serialize;
 use tokio::time::timeout;
 
@@ -24,6 +24,9 @@ use crate::state::AppState;
 /// Longest filename kept. Filenames are display metadata only; storage keys
 /// come from the content hash.
 const MAX_FILENAME_CHARS: usize = 255;
+
+const IDEMPOTENCY_KEY: &str = "idempotency-key";
+const MAX_KEY_CHARS: usize = 255;
 
 #[derive(Debug, Serialize)]
 pub struct Accepted {
@@ -57,10 +60,15 @@ struct Upload {
 ///
 /// Returns 202 because processing (classification and extraction) happens
 /// in the worker. The body has the id to poll with `GET /documents/{id}`.
+///
+/// With an `Idempotency-Key`, sending the same upload again returns the same
+/// document, and finishes whatever the earlier attempt didn't (ADR 0009).
 pub async fn upload(
     State(state): State<AppState>,
+    headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Response, Problem> {
+    let key = idempotency_key(&headers)?;
     let multipart = multipart.map_err(|rejection| {
         Problem::new(rejection.status(), "expected a multipart/form-data body")
     })?;
@@ -74,6 +82,12 @@ pub async fn upload(
 
     let hash = ContentHash::of(&upload.bytes);
     let size_bytes = upload.bytes.len() as u64;
+    let id = match &key {
+        None => DocumentId::new(),
+        Some(key) => claimed_id(&state, key, hash).await?,
+    };
+    tracing::Span::current().record("document.id", tracing::field::display(id));
+
     // Store bytes before recording the event: an event must never point at an
     // object that doesn't exist. If the append below fails, the object is left
     // without an event, which is harmless because the next upload of the same
@@ -85,8 +99,6 @@ pub async fn upload(
         .await?
         .map_err(|err| Problem::unavailable("object storage", &err))?;
 
-    let id = DocumentId::new();
-    tracing::Span::current().record("document.id", tracing::field::display(id));
     let uploaded = DocumentEvent::Uploaded {
         document: Document {
             id,
@@ -97,14 +109,24 @@ pub async fn upload(
             uploaded_at: Utc::now(),
         },
     };
-    state
+    let appended = state
         .limits
         .step("the event store", state.events.append(id, 0, &[uploaded]))
-        .await?
-        .map_err(|err| store_problem(&err))?;
-    tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
+        .await?;
+    let needs_start = match appended {
+        Ok(_) => {
+            tracing::info!(document_id = %id, sha256 = %hash, ?outcome, "document uploaded");
+            true
+        }
+        // An earlier request with this key got at least this far.
+        Err(EventStoreError::Conflict { .. }) if key.is_some() => {
+            tracing::info!(document_id = %id, "upload repeated");
+            not_seen_by_worker(&state, id).await?
+        }
+        Err(err) => return Err(store_problem(&err)),
+    };
 
-    if let Err(error) = state.processing.start(id).await {
+    if needs_start && let Err(error) = state.processing.start(id).await {
         return Err(not_started(&state, id, &error).await);
     }
 
@@ -119,6 +141,69 @@ pub async fn upload(
         Json(body),
     )
         .into_response())
+}
+
+/// The key a client sent to make its upload safe to repeat, if it sent one.
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<UploadKey>, Problem> {
+    let mut values = headers.get_all(IDEMPOTENCY_KEY).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    match value.to_str() {
+        Ok(key) if (1..=MAX_KEY_CHARS).contains(&key.len()) && values.next().is_none() => {
+            Ok(Some(UploadKey::of(key)))
+        }
+        _ => Err(Problem::bad_request(format!(
+            "send one Idempotency-Key, of 1 to {MAX_KEY_CHARS} ASCII characters"
+        ))),
+    }
+}
+
+/// The document id for `key`: a new one, or the one an earlier upload got.
+async fn claimed_id(
+    state: &AppState,
+    key: &UploadKey,
+    hash: ContentHash,
+) -> Result<DocumentId, Problem> {
+    let sha256 = hash.to_hex();
+    let claim = Claim {
+        document_id: DocumentId::new(),
+        sha256: sha256.clone(),
+    };
+    let claimed = state
+        .limits
+        .step("the event store", state.upload_keys.claim(key, claim))
+        .await?
+        .map_err(|err| Problem::unavailable("the event store", &err))?;
+    if claimed.sha256 != sha256 {
+        return Err(Problem::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this Idempotency-Key was already used for a different file",
+        ));
+    }
+    Ok(claimed.document_id)
+}
+
+/// Whether the log shows nothing but the upload, and perhaps an attempt to
+/// start it that failed. Starting it again is then what the client is asking
+/// for, and is harmless if it was running after all: Restate knows the start
+/// by the document id.
+async fn not_seen_by_worker(state: &AppState, id: DocumentId) -> Result<bool, Problem> {
+    let events = state
+        .limits
+        .step("the event store", state.events.load(id))
+        .await?
+        .map_err(|err| store_problem(&err))?;
+    Ok(events.iter().skip(1).all(|recorded| {
+        matches!(
+            recorded.event,
+            DocumentEvent::ProcessingFailed {
+                stage: Stage::Ingest,
+                retryable: true,
+                ..
+            }
+        )
+    }))
 }
 
 /// Folds the document's events into its current state.

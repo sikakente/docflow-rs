@@ -13,7 +13,7 @@ use docflow_core::events::{DocumentEvent, RecordedEvent, ReviewDecision, Stage};
 use docflow_core::{Confidence, DocumentId, ExtractedField, FieldValue};
 use docflow_store::{
     BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
-    InMemoryEventStore, PutOutcome,
+    InMemoryEventStore, InMemoryUploadKeys, PutOutcome,
 };
 use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
@@ -22,9 +22,6 @@ use tower::ServiceExt;
 use crate::limits::Limits;
 use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
-
-mod limits;
-mod request_ids;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN not a real document";
@@ -84,6 +81,10 @@ impl Processing for Starts {
         Ok(())
     }
 }
+
+mod limits;
+mod repeats;
+mod request_ids;
 
 struct Harness {
     events: Arc<InMemoryEventStore>,
@@ -164,6 +165,7 @@ fn state(
         processing,
         max_upload_bytes,
         auto_approve: Confidence::new(0.9).unwrap(),
+        upload_keys: Arc::new(InMemoryUploadKeys::default()),
         limits: Limits::new(4, Duration::from_secs(5), Duration::from_secs(5)),
     }
 }

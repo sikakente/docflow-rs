@@ -21,7 +21,7 @@ use docflow_core::{
     Confidence, DocumentId, DocumentKind, ExtractedField, FieldValue, ReconcileConfig,
 };
 use docflow_extract::{Extraction, FakeExtractor};
-use docflow_store::{EventStore, InMemoryBlobStore, InMemoryEventStore};
+use docflow_store::{EventStore, InMemoryBlobStore, InMemoryEventStore, InMemoryUploadKeys};
 use docflow_telemetry::testing::Capture;
 use docflow_worker::{DocumentProcessor, Processor, RetryPolicy};
 use restate_sdk::prelude::{Endpoint, HttpServer};
@@ -166,6 +166,7 @@ async fn upload_process_and_review_through_restate() {
         processing: Arc::new(RestateIngress::new(&env("RESTATE_INGRESS_URL")).unwrap()),
         max_upload_bytes: 1024 * 1024,
         auto_approve: Confidence::new(0.9).unwrap(),
+        upload_keys: Arc::new(InMemoryUploadKeys::default()),
         limits: Limits::new(4, Duration::from_secs(30), Duration::from_secs(30)),
     });
 

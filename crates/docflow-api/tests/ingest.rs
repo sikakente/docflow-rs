@@ -12,7 +12,7 @@ use docflow_api::limits::Limits;
 use docflow_api::processing::{Processing, StartError};
 use docflow_api::{AppState, app};
 use docflow_core::{Confidence, DocumentId};
-use docflow_store::{PgEventStore, S3BlobStore};
+use docflow_store::{PgEventStore, PgUploadKeys, S3BlobStore};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -37,6 +37,7 @@ async fn state() -> AppState {
     blobs.create_bucket_if_missing().await.unwrap();
 
     AppState {
+        upload_keys: Arc::new(PgUploadKeys::new(events.pool().clone())),
         limits: Limits::new(4, Duration::from_secs(30), Duration::from_secs(30)),
         events: Arc::new(events),
         blobs: Arc::new(blobs),
@@ -67,17 +68,25 @@ async fn upload_then_read_back_through_real_stores() {
         "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"specimen.pdf\"\r\n\
          Content-Type: application/pdf\r\n\r\n{pdf}\r\n--b--\r\n"
     );
-    let upload = Request::post("/documents")
-        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
-        .body(Body::from(body))
-        .unwrap();
-    let response = app.clone().oneshot(upload).await.unwrap();
+    let upload = || {
+        Request::post("/documents")
+            .header(header::CONTENT_TYPE, "multipart/form-data; boundary=b")
+            .header("idempotency-key", "specimen-key".to_owned() + &pdf[18..])
+            .body(Body::from(body.clone()))
+            .unwrap()
+    };
+    let response = app.clone().oneshot(upload()).await.unwrap();
     assert_eq!(response.status(), StatusCode::ACCEPTED);
     let location = response.headers()[header::LOCATION]
         .to_str()
         .unwrap()
         .to_owned();
     let accepted = json(response).await;
+
+    // Sent again with the same key, it is the same document.
+    let repeated = app.clone().oneshot(upload()).await.unwrap();
+    assert_eq!(repeated.status(), StatusCode::ACCEPTED);
+    assert_eq!(json(repeated).await["id"], accepted["id"]);
 
     let read = Request::get(&location).body(Body::empty()).unwrap();
     let response = app.oneshot(read).await.unwrap();

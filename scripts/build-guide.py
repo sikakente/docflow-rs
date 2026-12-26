@@ -129,12 +129,12 @@ STOPS = [
                 "Append at position 0",
                 "The 0 means “I expect this log to be empty”. If it isn’t, the write is refused.",
                 ".append(id, 0",
-                ".map_err",
+                ".await?",
             ),
             (
                 "Start the work",
                 "If Restate can’t be reached, the caller hears about it instead of getting a false “accepted”.",
-                "if let Err(error) = state.processing",
+                "let Err(error) = state.processing",
                 "}",
             ),
             (

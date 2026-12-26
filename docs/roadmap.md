@@ -26,3 +26,6 @@ Built as one reviewable PR per day. Days 1 to 5 are done.
 - Scheduled evals against a GPU endpoint, and confidence from token log-probabilities
 - Let reviewers add a field the model missed
 - Invoice reconciliation rules (subtotal plus tax equals total), once invoices have a schema
+- List documents: `GET /documents` with pages and a status filter. Status depends on the auto-approve threshold and is never stored, so it needs a read-model design and an ADR of its own
+- Clean up old upload keys, and make them per client once there is authentication
+- A time limit on receiving request headers, in the API rather than only in the proxy

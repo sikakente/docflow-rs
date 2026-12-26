@@ -11,7 +11,7 @@ sequenceDiagram
     participant W as Workflow (Restate)
     participant M as VLM (vLLM)
 
-    C->>A: POST /documents (file)
+    C->>A: POST /documents (file, optional Idempotency-Key)
     A->>S: put object (keyed by SHA-256)
     A->>E: append Uploaded
     A->>W: process_document/send (idempotency key = id)
@@ -44,6 +44,15 @@ sequenceDiagram
 6. **Bytes before events.** An upload is written to object storage before `Uploaded` is appended, so an event never points at a missing file.
 7. **Every step is replay-safe.** The worker journals each step's result in Restate, and every append states the sequence it expects, so a replay never writes twice. See [ADR 0003](adr/0003-durable-workflow-engine.md).
 8. **Rules flag, they don't fail.** Reconciliation (line items sum to the total, the date isn't in the future, the currency is ISO 4217) marks fields for review with `FieldFlagged`. A broken rule doesn't fail the document; a person settles it.
+
+## Limits
+
+- **Uploads are held in memory**, so only so many run at once. The rest get a 503 before their body is read.
+- **An upload that has been received is finished**, even if the client disconnects. It runs in a task of its own, so it can't stop between recording the document and starting it.
+- **Nothing waits for ever.** Each storage step of an upload has its own time limit, so a slow one gives a 503 and not a cut at a random point. Other requests have one limit for the whole request.
+- **Repeating an upload is safe** with an `Idempotency-Key`. See [ADR 0009](adr/0009-idempotent-uploads.md).
+
+A client that is slow to send its *headers* isn't limited: axum's server has no setting for it, so that is left to the proxy in front.
 
 ## Review
 

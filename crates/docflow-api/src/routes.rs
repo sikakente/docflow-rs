@@ -1,13 +1,15 @@
 //! Route definitions.
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode, Uri};
+use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
+use crate::problem::Problem;
 use crate::state::AppState;
-use crate::{documents, review};
+use crate::{documents, limits, review};
 
 /// Room for multipart boundaries and part headers on top of the file itself,
 /// so a file exactly at the limit is still accepted.
@@ -39,13 +41,30 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route(
-            "/documents",
-            post(documents::upload).layer(DefaultBodyLimit::max(body_limit)),
-        )
         .route("/documents/{id}", get(documents::get))
         .route("/documents/{id}/fields/{name}/review", post(review::review))
+        // Applies to the routes above. Uploads have limits of their own.
+        .route_layer(from_fn_with_state(state.clone(), limits::deadline))
+        .route(
+            "/documents",
+            post(documents::upload)
+                .layer(DefaultBodyLimit::max(body_limit))
+                .layer(from_fn_with_state(state.clone(), limits::admit_upload)),
+        )
+        .fallback(no_route)
+        .method_not_allowed_fallback(no_method)
         .with_state(state)
+}
+
+async fn no_route(uri: Uri) -> Problem {
+    Problem::not_found(format!("nothing at {}", uri.path()))
+}
+
+async fn no_method(method: Method, uri: Uri) -> Problem {
+    Problem::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        format!("{} doesn't accept {method}", uri.path()),
+    )
 }
 
 /// Liveness: the process is up. Deliberately checks nothing else, so a

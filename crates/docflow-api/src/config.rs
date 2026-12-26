@@ -2,6 +2,8 @@
 
 use std::fmt;
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
+use std::time::Duration;
 
 use anyhow::Context;
 use docflow_core::Confidence;
@@ -17,6 +19,15 @@ const DEFAULT_MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 /// given model's results support, and it differs between models.
 const DEFAULT_AUTO_APPROVE: f32 = 0.9;
 
+/// Each may hold a whole file in memory, so with the default upload size this
+/// is up to 320 MiB.
+const DEFAULT_MAX_CONCURRENT_UPLOADS: u32 = 16;
+
+/// Enough for a 20 MiB file at about 3 Mbit/s.
+const DEFAULT_UPLOAD_TIMEOUT_SECS: u32 = 60;
+
+const DEFAULT_REQUEST_TIMEOUT_SECS: u32 = 30;
+
 #[derive(Clone, PartialEq)]
 pub struct Config {
     pub bind_addr: SocketAddr,
@@ -27,6 +38,9 @@ pub struct Config {
     pub s3_endpoint: Option<String>,
     pub s3_bucket: String,
     pub max_upload_bytes: usize,
+    pub max_concurrent_uploads: usize,
+    pub upload_timeout: Duration,
+    pub request_timeout: Duration,
     pub auto_approve: Confidence,
     /// Restate's ingress, where processing is started.
     pub restate_ingress_url: String,
@@ -71,6 +85,18 @@ impl Config {
         let auto_approve = Confidence::new(auto_approve)
             .context("DOCFLOW_AUTO_APPROVE_CONFIDENCE must be within 0.0..=1.0")?;
 
+        // Zero would refuse or time out every request.
+        let positive = |key: &str, default: u32| match lookup(key) {
+            None => Ok(default),
+            Some(value) => value
+                .parse::<NonZeroU32>()
+                .map(NonZeroU32::get)
+                .with_context(|| format!("{key} must be a whole number above 0")),
+        };
+        let seconds = |key: &str, default: u32| {
+            positive(key, default).map(|secs| Duration::from_secs(secs.into()))
+        };
+
         Ok(Self {
             bind_addr,
             log_format,
@@ -78,6 +104,13 @@ impl Config {
             s3_endpoint: lookup("S3_ENDPOINT"),
             s3_bucket: required("S3_BUCKET")?,
             max_upload_bytes,
+            max_concurrent_uploads: positive(
+                "DOCFLOW_MAX_CONCURRENT_UPLOADS",
+                DEFAULT_MAX_CONCURRENT_UPLOADS,
+            )?
+            .try_into()?,
+            upload_timeout: seconds("DOCFLOW_UPLOAD_TIMEOUT_SECS", DEFAULT_UPLOAD_TIMEOUT_SECS)?,
+            request_timeout: seconds("DOCFLOW_REQUEST_TIMEOUT_SECS", DEFAULT_REQUEST_TIMEOUT_SECS)?,
             auto_approve,
             // Restate listens on 8080, the API's own default, so the local
             // stack maps it to 8081 on the host.
@@ -96,6 +129,9 @@ impl fmt::Debug for Config {
             .field("s3_endpoint", &self.s3_endpoint)
             .field("s3_bucket", &self.s3_bucket)
             .field("max_upload_bytes", &self.max_upload_bytes)
+            .field("max_concurrent_uploads", &self.max_concurrent_uploads)
+            .field("upload_timeout", &self.upload_timeout)
+            .field("request_timeout", &self.request_timeout)
             .field("auto_approve", &self.auto_approve)
             .field("restate_ingress_url", &self.restate_ingress_url)
             .finish()
@@ -145,6 +181,9 @@ mod tests {
             ("DOCFLOW_LOG_FORMAT", "xml"),
             ("DOCFLOW_MAX_UPLOAD_BYTES", "lots"),
             ("DOCFLOW_AUTO_APPROVE_CONFIDENCE", "1.5"),
+            ("DOCFLOW_MAX_CONCURRENT_UPLOADS", "0"),
+            ("DOCFLOW_UPLOAD_TIMEOUT_SECS", "0"),
+            ("DOCFLOW_REQUEST_TIMEOUT_SECS", "-1"),
         ] {
             let result = Config::from_lookup(|k| {
                 if k == key {

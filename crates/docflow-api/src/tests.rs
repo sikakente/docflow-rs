@@ -1,6 +1,7 @@
 //! Handler tests, driven in-process against in-memory stores.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use axum::Router;
@@ -12,12 +13,13 @@ use docflow_core::events::{DocumentEvent, RecordedEvent, ReviewDecision, Stage};
 use docflow_core::{Confidence, DocumentId, ExtractedField, FieldValue};
 use docflow_store::{
     BlobStore, BlobStoreError, ContentHash, EventStore, EventStoreError, InMemoryBlobStore,
-    InMemoryEventStore, PutOutcome,
+    InMemoryEventStore, InMemoryUploadKeys, PutOutcome,
 };
 use docflow_telemetry::testing::{Capture, attribute, integer};
 use serde_json::Value;
 use tower::ServiceExt;
 
+use crate::limits::Limits;
 use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
 
@@ -79,6 +81,10 @@ impl Processing for Starts {
         Ok(())
     }
 }
+
+mod limits;
+mod repeats;
+mod request_ids;
 
 struct Harness {
     events: Arc<InMemoryEventStore>,
@@ -144,13 +150,24 @@ fn app_full(
     max_upload_bytes: usize,
     processing: Arc<dyn Processing>,
 ) -> Router {
-    app(AppState {
+    app(state(events, blobs, max_upload_bytes, processing))
+}
+
+fn state(
+    events: Arc<dyn EventStore>,
+    blobs: Arc<dyn BlobStore>,
+    max_upload_bytes: usize,
+    processing: Arc<dyn Processing>,
+) -> AppState {
+    AppState {
         events,
         blobs,
         processing,
         max_upload_bytes,
         auto_approve: Confidence::new(0.9).unwrap(),
-    })
+        upload_keys: Arc::new(InMemoryUploadKeys::default()),
+        limits: Limits::new(4, Duration::from_secs(5), Duration::from_secs(5)),
+    }
 }
 
 struct Reply {
@@ -243,7 +260,7 @@ async fn readyz_checks_both_stores() {
 #[tokio::test]
 async fn unknown_routes_return_404() {
     let reply = send(Harness::new().app(), get("/nope")).await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_problem(&reply, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

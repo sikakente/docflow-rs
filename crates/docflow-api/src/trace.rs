@@ -8,6 +8,8 @@ use docflow_telemetry::{continue_trace, record_error};
 use tracing::Span;
 use tracing::field::Empty;
 
+use crate::request_id::RequestId;
+
 /// The span for a request, continuing the caller's trace if it sent one. Named
 /// by route (`GET /documents/{id}`), not by path, so requests group together.
 pub fn request_span<B>(request: &Request<B>) -> Span {
@@ -19,6 +21,10 @@ pub fn request_span<B>(request: &Request<B>) -> Span {
     if matches!(route, "/healthz" | "/readyz") {
         return Span::none();
     }
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .map_or("", RequestId::as_str);
     let span = tracing::info_span!(
         "request",
         otel.name = format!("{} {route}", request.method()),
@@ -29,6 +35,7 @@ pub fn request_span<B>(request: &Request<B>) -> Span {
         http.route = route,
         http.response.status_code = Empty,
         document.id = Empty,
+        request_id,
     );
     continue_trace(&span, |name| request.headers().get(name)?.to_str().ok());
     span

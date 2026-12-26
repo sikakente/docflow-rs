@@ -80,6 +80,14 @@ curl localhost:8080/documents/<id>
 # {"id":"…","status":"needs_review","pending_fields":["date"],"version":…,"fields":{…},…}
 ```
 
+To make an upload safe to send again after a timeout or a 503, add a key of your choice. The same key and file always give the same document ([ADR 0009](docs/adr/0009-idempotent-uploads.md)):
+
+```sh
+curl -F file=@fixtures/receipts/specimen-receipt-001.png -H 'Idempotency-Key: my-upload-1' localhost:8080/documents
+```
+
+At most `DOCFLOW_MAX_CONCURRENT_UPLOADS` (default 16) uploads run at once; more get a 503 with `Retry-After`. A file has to arrive within `DOCFLOW_UPLOAD_TIMEOUT_SECS` (60), and other requests are given up on after `DOCFLOW_REQUEST_TIMEOUT_SECS` (30).
+
 Statuses are `received`, `classified`, `needs_review` (with `pending_fields`), `ready`, and `failed` (with `stage`, `reason` and whether the worker is still retrying). A field needs review when its confidence is below `DOCFLOW_AUTO_APPROVE_CONFIDENCE` or a reconciliation rule flagged it (for receipts: line items must add up to the total, the date can't be in the future, the currency must be ISO 4217). Settle one:
 
 ```sh
@@ -91,7 +99,7 @@ curl -X POST localhost:8080/documents/<id>/fields/total/review \
 
 Restate's UI at http://localhost:9070 shows each invocation, its journaled steps and any retries.
 
-Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json`.
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json`. Every response has an `x-request-id`, which is also in the error body and on the request's log lines. Send your own and it is kept.
 
 ## Point it at a model
 

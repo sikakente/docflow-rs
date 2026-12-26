@@ -21,6 +21,8 @@ use tower::ServiceExt;
 use crate::processing::{Processing, StartError};
 use crate::{AppState, app};
 
+mod request_ids;
+
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nSPECIMEN not a real image";
 const PDF: &[u8] = b"%PDF-1.7\nSPECIMEN not a real document";
 const BOUNDARY: &str = "docflow-test-boundary";
@@ -243,7 +245,7 @@ async fn readyz_checks_both_stores() {
 #[tokio::test]
 async fn unknown_routes_return_404() {
     let reply = send(Harness::new().app(), get("/nope")).await;
-    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_problem(&reply, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

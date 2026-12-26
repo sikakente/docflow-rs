@@ -1,11 +1,12 @@
 //! Route definitions.
 
 use axum::extract::{DefaultBodyLimit, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode, Uri};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Serialize;
 
+use crate::problem::Problem;
 use crate::state::AppState;
 use crate::{documents, review};
 
@@ -39,13 +40,26 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
+        .route("/documents/{id}", get(documents::get))
+        .route("/documents/{id}/fields/{name}/review", post(review::review))
         .route(
             "/documents",
             post(documents::upload).layer(DefaultBodyLimit::max(body_limit)),
         )
-        .route("/documents/{id}", get(documents::get))
-        .route("/documents/{id}/fields/{name}/review", post(review::review))
+        .fallback(no_route)
+        .method_not_allowed_fallback(no_method)
         .with_state(state)
+}
+
+async fn no_route(uri: Uri) -> Problem {
+    Problem::not_found(format!("nothing at {}", uri.path()))
+}
+
+async fn no_method(method: Method, uri: Uri) -> Problem {
+    Problem::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        format!("{} doesn't accept {method}", uri.path()),
+    )
 }
 
 /// Liveness: the process is up. Deliberately checks nothing else, so a

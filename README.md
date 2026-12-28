@@ -3,7 +3,7 @@
 [![ci](https://github.com/sikakente/docflow-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sikakente/docflow-rs/actions/workflows/ci.yml)
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Intelligent document processing in Rust. Upload a scanned receipt, invoice or form and get back typed, validated fields, each linked to the place on the page it came from, with a human review step for anything the model isn't sure about.
+Intelligent document processing in Rust. Upload a scanned receipt or form and get back typed, validated fields, each linked to the place on the page it came from, with a human review step for anything the model isn't sure about.
 
 > **Status:** the pipeline works end to end: ingest, extraction, durable processing, review, evals and tracing. It has not been measured against a real model yet; see [Results](#results). Built in five daily PRs: [roadmap](docs/roadmap.md).
 
